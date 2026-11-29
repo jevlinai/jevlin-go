@@ -78,11 +78,8 @@ func checkRolloutID(name, id string) *inputError {
 	if rolloutIDPattern.MatchString(id) {
 		return nil
 	}
-	var why string
-	switch {
-	case id == "":
-		why = "this one is empty"
-	default:
+	why := "this one is empty"
+	if id != "" {
 		why = fmt.Sprintf("this one is %d characters long", utf8.RuneCountInString(id))
 		for _, r := range id {
 			if !rolloutIDPattern.MatchString(string(r)) {
