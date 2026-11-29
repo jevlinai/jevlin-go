@@ -111,6 +111,9 @@ type machineSearchRequest struct {
 	// as it was saved at or before then. nil for a live search, which is
 	// every request that leaves the field out.
 	asOf *string
+	// rollout is the search's rollout tag, exactly as the caller gave it,
+	// and nil for an untagged search.
+	rollout *rolloutTag
 }
 
 // wireSearchRequest is the decoded shape. Pointers distinguish an absent
@@ -136,6 +139,7 @@ type wireSearchRequest struct {
 	PageChars     json.RawMessage `json:"page_chars"`
 	Cache         json.RawMessage `json:"cache"`
 	AsOf          json.RawMessage `json:"as_of"`
+	Rollout       json.RawMessage `json:"rollout"`
 }
 
 // decodeMachineSearchRequest reads exactly one v1 request from r.
@@ -153,6 +157,11 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 	}
 	if ierr := refuseRepeatedAsOf(raw); ierr != nil {
 		return machineSearchRequest{}, ierr
+	}
+	// Two tags would go out as one of them, chosen by position: a search
+	// counted in a rollout its caller may not have meant.
+	if topLevelKeyCount(raw, "rollout") > 1 {
+		return machineSearchRequest{}, inputErrorf(codeRolloutInvalid, `"rollout" is named more than once; send one tag`)
 	}
 
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
@@ -263,6 +272,13 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 				`"as_of" and "recency" do not combine: a dated search returns the web as it was then, with no date window; send one or the other`)
 		}
 	}
+	if len(wire.Rollout) > 0 {
+		tag, err := decodeRolloutTag(wire.Rollout)
+		if err != nil {
+			return machineSearchRequest{}, err
+		}
+		req.rollout = tag
+	}
 	return req, nil
 }
 
@@ -275,28 +291,35 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 // decoder; a spelling in another case is already unknown_field. raw is one
 // JSON object, as readExactMachineRequest has already checked.
 func refuseRepeatedAsOf(raw []byte) *inputError {
+	if topLevelKeyCount(raw, "as_of") > 1 {
+		return inputErrorf(codeAsOfInvalid, `"as_of" is named more than once; send one cutoff`)
+	}
+	return nil
+}
+
+// topLevelKeyCount is how many times raw, one JSON object, names key at its
+// top level, read as JSON tokens; 0 for anything it cannot read, which the
+// decoder then refuses on its own.
+func topLevelKeyCount(raw []byte, key string) int {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil
+		return 0
 	}
 	seen := 0
 	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
-			return nil
+			return 0
 		}
-		if k, _ := t.(string); k == "as_of" {
+		if k, _ := t.(string); k == key {
 			seen++
 		}
 		var skip json.RawMessage
 		if err := dec.Decode(&skip); err != nil {
-			return nil
+			return 0
 		}
 	}
-	if seen > 1 {
-		return inputErrorf(codeAsOfInvalid, `"as_of" is named more than once; send one cutoff`)
-	}
-	return nil
+	return seen
 }
 
 // validateAsOf takes a dated search's or a dated read's cutoff. Only its
