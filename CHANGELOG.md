@@ -10,6 +10,19 @@ An entry describes the release it sits under, as that release behaved. A later r
 superseding something does not make the older entry wrong, and older entries are not
 rewritten to match newer behaviour; the newer entry says what changed.
 
+## Unreleased
+
+- **Rollout tags.** A search can carry the rollout of a training or evaluation run it belongs to:
+  `"rollout": {"question_id": "...", "group_id": "...", "rollout_id": "..."}` in a
+  `search --stdin` request or the MCP `search` tool, or at a terminal
+  `jevlin search --rollout-question ... --rollout-group ... --rollout-id ... <query words>`, with
+  `group_id` optional and each id 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and
+  `-`. The router keeps the tag with the search, for an account that keeps content, and groups
+  the searches of one rollout for its rollout summary and export; the tag changes nothing about
+  the results. A tag of any other shape is refused before anything is sent (`rollout_invalid`),
+  never dropped, and neither retry a search may make leaves it out. A search without a tag sends
+  exactly what it sent before. `fetch` takes no tag.
+
 ## v0.9.0 — 2026-11-27
 
 This release reads every configuration 0.8.3 reads and changes none, and a search or fetch that
