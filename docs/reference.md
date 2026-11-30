@@ -300,14 +300,22 @@ changed: anything but an object of those three keys, spelled exactly; a missing 
 `rollout_id`; an id that is empty, `null`, not a string, longer than 128 characters or holding
 any other character; a key, or `rollout` itself, named twice. An empty or `null` `group_id`,
 which the router would read as no group, is refused too: leave the key out for a rollout with
-no group. Through `--stdin` and the MCP tool each is `rollout_invalid`, exit 2, `usage_error`,
-`fix_input`, and the message names the id and what is wrong with it. On the command line the
-two required flags go together, with `--rollout-group` optional beside them: a missing one, an
-empty value, a value of another shape or a flag given twice is exit 2 with a message naming the
-flag, and any of the three beside `--stdin`, whose request carries `rollout` itself, is
-`invalid_flags`. The router refuses a tag it would not keep with 400 `rollout_invalid`, exit 3, `fix_input`, under its
-own message. Neither refusal is sent again, and neither retry a search may make
-([Bounds](#bounds)) leaves the tag out.
+no group. So is `"rollout": null`, which the router reads as no tag, as a `null` `as_of` is
+refused rather than read as a live search: leave the field out for an untagged search. Through
+`--stdin` and the MCP tool each is `rollout_invalid`, exit 2, `usage_error`, `fix_input`, and the
+message names the id and what is wrong with it.
+
+On the command line the two required flags go together, with `--rollout-group` optional beside
+them: a missing one, an empty value, a value of another shape or a flag given twice is exit 2
+with a message naming the flag, and any of the three beside `--stdin`, whose request carries
+`rollout` itself, is `invalid_flags`. The flags go before the query words: the flag parser stops
+at the first word, so a rollout flag after them would be searched for and the search sent
+untagged; it is refused, exit 2, and nothing is sent.
+
+The router refuses a tag of another shape, for every account, with 400 `rollout_invalid`, exit 3,
+`fix_input`, under its own message. A tag of this shape is never refused for an account that
+keeps no content: its search is served as usual, and nothing of the tag is kept. Neither refusal
+is sent again, and neither retry a search may make ([Bounds](#bounds)) leaves the tag out.
 
 `fetch` takes no tag.
 

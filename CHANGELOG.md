@@ -20,8 +20,14 @@ rewritten to match newer behaviour; the newer entry says what changed.
   `-`. The router keeps the tag with the search, for an account that keeps content, and groups
   the searches of one rollout for its rollout summary and export; the tag changes nothing about
   the results. A tag of any other shape is refused before anything is sent (`rollout_invalid`),
-  never dropped, and neither retry a search may make leaves it out. A search without a tag sends
+  never dropped, and neither retry a search may make leaves it out; on the command line the
+  flags go before the query words, and one after them is refused. A search without a tag sends
   exactly what it sent before. `fetch` takes no tag.
+- **`jevlin mcp` refuses a member named twice.** A `tools/call` whose `params` carry
+  `"arguments"` or `"name"` twice, in any case or spelling, is refused as invalid params, and a
+  message carrying `"params"`, `"method"`, `"id"` or `"jsonrpc"` twice as an invalid request.
+  Each used to be read as the last of the two, so a tagged search could run untagged with no
+  error.
 
 ## v0.9.0 — 2026-11-27
 
