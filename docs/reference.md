@@ -402,6 +402,7 @@ closes its stdin. stdout carries nothing but protocol messages.
 | A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has exactly the request's fields. The `search` tool's `rollout` is an object of `question_id`, `rollout_id` and an optional `group_id`, each with the [rollout tag](#rollout-tags)'s pattern, so a host that checks a schema refuses a tag of another shape before it calls. |
 | The answer | The envelope `--stdin` prints, as the result's one text item and, from protocol revision 2025-06-18 on, as `structuredContent` too. |
 | A refused request, or a call before setup or without a key | A tool result with `isError` set and that envelope's `code` and `action`. The server keeps running. |
+| A member named twice | Refused, never read as the last of the two: `name` or `arguments` twice in a `tools/call`, in any case or spelled with an escape, is invalid params (-32602), and `jsonrpc`, `id`, `method` or `params` twice in a request is an invalid request (-32600), answered with no id when the id is the one repeated. No tool runs. |
 | Protocol revisions | 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. |
 | Order | One request at a time, in the order they arrive. |
 | The trace | `harness` is `mcp:<name>`, the client's own name (`mcp` when the name is not a plain token), with one session per host process. `JEVLIN_HARNESS`, when the host's environment sets it, takes precedence. |
