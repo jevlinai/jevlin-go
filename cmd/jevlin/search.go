@@ -172,8 +172,12 @@ type searchCall struct {
 	// AsOf is a dated search's cutoff (-as-of, or "as_of" in a --stdin
 	// request), as the caller wrote it, and goes out only when set: without
 	// it the body is exactly a live search's.
-	AsOf  *string
-	Trace *traceEnvelope
+	AsOf *string
+	// Rollout is the search's rollout tag (-rollout-question, -rollout-group
+	// and -rollout-id, or "rollout" in a --stdin request), exactly as the
+	// caller gave it, and goes out only when set.
+	Rollout *rolloutTag
+	Trace   *traceEnvelope
 }
 
 // givenString is a string flag that remembers whether it was given, so that
@@ -254,6 +258,12 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	fresh := fs.Bool("fresh", false, "run the search live instead of serving a result cached in the last 15 minutes; costs the same as any live search")
 	asOfFlag := &givenString{}
 	fs.Var(asOfFlag, "as-of", "a dated search: the web as it was saved at or before this RFC 3339 time with a zone, e.g. 2026-03-01T12:00:00Z")
+	// The rollout tag's three ids, each given at most once: a second value
+	// for one id would leave the flag package to keep one of the two.
+	rolloutQuestion, rolloutGroup, rolloutID := &onceString{}, &onceString{}, &onceString{}
+	fs.Var(rolloutQuestion, "rollout-question", "tag the search with its rollout: the question's id (with -rollout-id)")
+	fs.Var(rolloutGroup, "rollout-group", "tag the search with its rollout: the group's id, optional")
+	fs.Var(rolloutID, "rollout-id", "tag the search with its rollout: the rollout's id (with -rollout-question)")
 	if err := fs.Parse(args); err != nil {
 		if machine {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags, "the flags could not be parsed"))
@@ -272,6 +282,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	var mergedLimit, maxChars, pageChars *int
 	var cache string
 	var asOf *string
+	var rollout *rolloutTag
 	if machine {
 		// No positional query in machine mode: two sources for the same
 		// value is how a caller ends up sending one and escaping the
@@ -304,6 +315,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		pageChars = req.pageChars
 		cache = req.cache
 		asOf = req.asOf
+		rollout = req.rollout
 		// Two sources for one value: a --stdin request says "cache" itself.
 		if *fresh {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
@@ -312,6 +324,10 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		if asOfFlag.given {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--as-of is for the command line; a --stdin request carries \"as_of\""))
+		}
+		if rolloutQuestion.set || rolloutGroup.set || rolloutID.set {
+			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+				"--rollout-question, --rollout-group and --rollout-id are for the command line; a --stdin request carries \"rollout\""))
 		}
 	} else {
 		if *fresh {
@@ -327,7 +343,19 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 			v := asOfFlag.value
 			asOf = &v
 		}
+		tag, ierr := rolloutTagOfFlags(rolloutQuestion, rolloutGroup, rolloutID)
+		if ierr != nil {
+			fmt.Fprintln(stderr, "jevlin search: "+ierr.Msg)
+			return exitUsage
+		}
+		rollout = tag
 		query = strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if late, ok := rolloutFlagAmongWords(fs.Args()); ok && !parsedPastDelimiter(fs, args) {
+			fmt.Fprintf(stderr, "jevlin search: %s after the query words would be searched for, not read as a flag; "+
+				"put the flags before the query, or put -- before the words to search for them as text: "+
+				"jevlin search [flags] [--] <query words>\n", late)
+			return exitUsage
+		}
 		if query == "" {
 			fmt.Fprintln(stderr, "jevlin search: a query is required: jevlin search [-tier fast] [-format model] <query words>, or --stdin")
 			return exitUsage
@@ -458,6 +486,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		PageChars:     pageChars,
 		Cache:         cache,
 		AsOf:          asOf,
+		Rollout:       rollout,
 		FastSet:       fastSetFor(ctx, *tier, cfgSource, strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key, getenv),
 		Trace:         trace,
 	})
@@ -658,6 +687,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 	if call.AsOf != nil {
 		body["as_of"] = *call.AsOf
 	}
+	if call.Rollout != nil {
+		body["rollout"] = call.Rollout
+	}
 	out = searchOutcome{Traced: call.Trace != nil}
 	if out.Traced {
 		body["trace"] = call.Trace
@@ -694,7 +726,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 	// field this request carried. One retry without it, on the SAME ctx, so
 	// the fallback gets only what is left of the original budget. Never
 	// recursive: this is the only place a second POST is issued, and two
-	// answers license it, each by its exact code.
+	// answers license it, each by its exact code. The rollout tag is never
+	// among what it leaves out: a search sent again without its tag would
+	// be a rollout's search missing from the router's export.
 	_, carriesForms := body["objective"]
 	if _, ok := body["search_queries"]; ok {
 		carriesForms = true

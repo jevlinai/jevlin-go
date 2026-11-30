@@ -7,7 +7,7 @@ says what is written into each agent.
 
 | command | flags | what it does |
 |---|---|---|
-| `search` | `--stdin`, `-tier fast\|balanced\|max`, `-format json\|model`, `-view merged`, `--fresh`, `--as-of time`, `-timeout d` (default 1m0s), `-config file` | One web search. `--stdin` for agents ([the request](#the---stdin-request)); `<query words>` for a person ([the human form](#the-human-form-and-powershell)). `--fresh` skips the router's cache, as `"cache": "refresh"` does in a request; `--as-of` makes it a [dated search](#dated-search-and-dated-reads), as `"as_of"` does. |
+| `search` | `--stdin`, `-tier fast\|balanced\|max`, `-format json\|model`, `-view merged`, `--fresh`, `--as-of time`, `--rollout-question id`, `--rollout-group id`, `--rollout-id id`, `-timeout d` (default 1m0s), `-config file` | One web search. `--stdin` for agents ([the request](#the---stdin-request)); `<query words>` for a person ([the human form](#the-human-form-and-powershell)). `--fresh` skips the router's cache, as `"cache": "refresh"` does in a request; `--as-of` makes it a [dated search](#dated-search-and-dated-reads), as `"as_of"` does; `--rollout-question`, `--rollout-group` and `--rollout-id` give it a [rollout tag](#rollout-tags), as `"rollout"` does. |
 | `fetch` | `--stdin` (required), `-timeout d` (default 1m0s), `-config file` | The full text of pages a search returned, for agents ([Reading a page in full](#reading-a-page-in-full)). |
 | `decide` | `--stdin` or `--models` (exactly one, required), `-timeout d` (default 1m0s), `-config file` | Typed questions about a state, answered by a decision model, for agents; `--models` lists the models ([Asking a decision model](#asking-a-decision-model)). |
 | `mcp` | `-log`, `-config file` | `search --stdin`, `fetch --stdin`, `decide --stdin` and `decide --models` as MCP tools, over stdio, for a host that registers it ([MCP server](#mcp-server)). |
@@ -110,6 +110,7 @@ and the query's length are not checked here, and the router answers for them.
 | `objective` | Experimental and optional. What you are trying to find out, in your own words: a non-blank string of at most 4096 bytes. The router may pass it to the providers that accept a goal and use it when it ranks the pool; how it uses it is still being tested, so the skill no longer asks for it. |
 | `search_queries` | 1 to 4 more wordings of `query`, each a non-blank string of at most 4096 bytes, searched beside it; a repeat is dropped. Each extra wording costs about as much as another search. |
 | `as_of` | An RFC 3339 time with a zone, such as `"2026-03-01T12:00:00Z"`: a [dated search](#dated-search-and-dated-reads), the web as it was saved at or before then. Absent, the search is live. |
+| `rollout` | `{"question_id": "…", "group_id": "…", "rollout_id": "…"}`, `group_id` optional, each 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`: a [rollout tag](#rollout-tags). Absent, the search is untagged. |
 
 ### The envelope
 
@@ -183,7 +184,8 @@ router's error body; `-format json` prints the router's bytes verbatim; `-view m
 `--as-of time` makes it a [dated search](#dated-search-and-dated-reads); either form then says
 which cutoff the results are as of and how many results the cutoff check dropped, `-format model`
 in its output and `-format json` on stderr, beside the router's bytes. A 429 that carries
-`Retry-After` says how long to wait.
+`Retry-After` says how long to wait. `--rollout-question`, `--rollout-group` and `--rollout-id`
+give it a [rollout tag](#rollout-tags).
 
 Where the shell is PowerShell, a skill pipes a here-string into the call:
 
@@ -271,6 +273,55 @@ are passed on under the class of its HTTP status:
 
 Nothing here sends a refused request again; on a 429 the caller waits and asks again.
 
+### Rollout tags
+
+`rollout` tags a search with the rollout of a training or evaluation run it belongs to, for a
+trainer that groups its data as question, group of rollouts, rollout and the rollout's searches:
+
+```json
+{"version":1,"query":"fed rate decision march 2026","as_of":"2026-03-01T00:00:00Z",
+ "rollout":{"question_id":"fed-march-2026","group_id":"step-412","rollout_id":"step-412.r3"}}
+```
+
+On the command line the same tag is
+`--rollout-question fed-march-2026 --rollout-group step-412 --rollout-id step-412.r3`, and
+through `jevlin mcp` it is the `search` tool's `rollout`.
+`question_id` and `rollout_id` are required and `group_id` is optional; each is 1 to 128
+characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`, and goes to the router as written. Send
+the same ids on every search of one rollout. The router keeps the tag with the search for an
+account that keeps content, and groups the searches of one rollout for its rollout summary
+(`GET /v1/rollouts/summary`) and export (`GET /v1/rollouts/export`); an account that keeps none is
+served as without the tag, and nothing of it is kept. The tag never reaches a search index,
+changes nothing about how the search is served, cached or billed, and is not echoed in the
+answer.
+
+A tag that is not of that shape is refused before anything is sent, never dropped and never sent
+changed: anything but an object of those three keys, spelled exactly; a missing `question_id` or
+`rollout_id`; an id that is empty, `null`, not a string, longer than 128 characters or holding
+any other character; a key, or `rollout` itself, named twice. An empty or `null` `group_id`,
+which the router would read as no group, is refused too: leave the key out for a rollout with
+no group. So is `"rollout": null`, which the router reads as no tag, as a `null` `as_of` is
+refused rather than read as a live search: leave the field out for an untagged search. Through
+`--stdin` and the MCP tool each is `rollout_invalid`, exit 2, `usage_error`, `fix_input`, and the
+message names the id and what is wrong with it.
+
+On the command line the two required flags go together, with `--rollout-group` optional beside
+them: a missing one, an empty value, a value of another shape or a flag given twice is exit 2
+with a message naming the flag, and any of the three beside `--stdin`, whose request carries
+`rollout` itself, is `invalid_flags`. The flags go before the query words: the flag parser stops
+at the first word, so a rollout flag after them, with one dash or two and as `--rollout-id r1` or
+`--rollout-id=r1`, would be searched for and the search sent untagged; it is refused, exit 2, and
+nothing is sent. After `--`, which ends the flags, every word is query text:
+`jevlin search -- --rollout-id syntax` searches for those two words, as does a `--` among the
+query words for the words after it.
+
+The router refuses a tag of another shape, for every account, with 400 `rollout_invalid`, exit 3,
+`fix_input`, under its own message. A tag of this shape is never refused for an account that
+keeps no content: its search is served as usual, and nothing of the tag is kept. Neither refusal
+is sent again, and neither retry a search may make ([Bounds](#bounds)) leaves the tag out.
+
+`fetch` takes no tag.
+
 ### Asking a decision model
 
 `jevlin decide --stdin` takes one JSON object and answers with one envelope carrying the same
@@ -351,9 +402,10 @@ closes its stdin. stdout carries nothing but protocol messages.
 
 | what | value |
 |---|---|
-| A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has exactly the request's fields. |
+| A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has exactly the request's fields. The `search` tool's `rollout` is an object of `question_id`, `rollout_id` and an optional `group_id`, each with the [rollout tag](#rollout-tags)'s pattern, so a host that checks a schema refuses a tag of another shape before it calls. |
 | The answer | The envelope `--stdin` prints, as the result's one text item and, from protocol revision 2025-06-18 on, as `structuredContent` too. |
 | A refused request, or a call before setup or without a key | A tool result with `isError` set and that envelope's `code` and `action`. The server keeps running. |
+| A member named twice | Refused, never read as the last of the two: `name` or `arguments` twice in a `tools/call`, in any case or spelled with an escape, is invalid params (-32602), and `jsonrpc`, `id`, `method` or `params` twice in a request is an invalid request (-32600), answered with no id when the id is the one repeated. No tool runs. |
 | Protocol revisions | 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. |
 | Order | One request at a time, in the order they arrive. |
 | The trace | `harness` is `mcp:<name>`, the client's own name (`mcp` when the name is not a plain token), with one session per host process. `JEVLIN_HARNESS`, when the host's environment sets it, takes precedence. |
@@ -398,6 +450,8 @@ request. A search sends a second request in three cases, each once and under the
   `result.forms_dropped` is `true`;
 - a fast search with a stored preset first asks `GET /v1/fast-sets` (within 2 seconds) whether the
   router lists that preset, and sends it as `fast_set` only if so.
+
+Neither of the first two leaves out a [rollout tag](#rollout-tags).
 
 ## Config
 

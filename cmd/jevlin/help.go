@@ -183,18 +183,25 @@ flags:
   -as-of time         a dated search: the web as it was saved at or before
                       this RFC 3339 time with a zone, up to 365 days back
                       (for example 2026-03-01T12:00:00Z)
+  -rollout-question id
+  -rollout-group id
+  -rollout-id id      tag the search with the rollout of a training or
+                      evaluation run it belongs to: the question's id, the
+                      group's (optional) and the rollout's own (rollout
+                      tags, below)
   -timeout duration   the deadline for the whole search (default 1m0s)
   -config file        the config to read (jevlin help config)
   --stdin             read one JSON request on stdin; -format, -view,
-                      -fresh and -as-of do not apply
+                      -fresh, -as-of and the -rollout flags do not apply
 
 the --stdin request:
   query (required), and optionally objective, search_queries, tier, recency,
   domain_filter, max_results, providers, view ("merged" or "full"),
-  merged_limit, max_chars, page_chars, cache ("refresh") and as_of. A value
-  that is not valid answers fix_input before the router is called. The
-  envelope's result.merged is the router's merged view, and view "merged"
-  leaves the candidates out. docs/reference.md describes every field.
+  merged_limit, max_chars, page_chars, cache ("refresh"), as_of and rollout.
+  A value that is not valid answers fix_input before the router is called.
+  The envelope's result.merged is the router's merged view, and view
+  "merged" leaves the candidates out. docs/reference.md describes every
+  field.
 
 dated search (as_of, or -as-of):
   Results are the web as it was saved at or before the cutoff, so fewer than
@@ -207,6 +214,17 @@ dated search (as_of, or -as-of):
   as_of_unsupported_for_selection (fix_input); as_of_requires_platform_key
   (check_access); as_of_rate_limited (429, retry after retry_after_ms).
 
+rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
+  {"question_id": "...", "group_id": "..." (optional), "rollout_id": "..."},
+  each 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-'. The router keeps the
+  tag with the search, for an account that keeps content, and groups the
+  searches of one rollout for its rollout summary and export; the tag changes
+  nothing about the results. A tag of any other shape is refused here before
+  anything is sent, never dropped (rollout_invalid, fix_input); the router
+  refuses one with the same code. The -rollout flags go before the query
+  words; one after them, as -rollout-id r3 or -rollout-id=r3, is refused.
+  After --, every word is searched as text.
+
 exit status:
   0  the router answered with a valid search response
   1  transport failure, timeout or cancel
@@ -218,6 +236,7 @@ examples:
   jevlin search rust async http client
   jevlin search -format model -tier balanced postgres 17 release notes
   jevlin search -as-of 2026-03-01T12:00:00Z -tier balanced go release notes
+  jevlin search -rollout-question q-17 -rollout-id q-17.r3 go release notes
   echo '{"version":1,"query":"go 1.27 release notes"}' | jevlin search --stdin
 `
 
