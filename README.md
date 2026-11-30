@@ -117,9 +117,10 @@ shows for Claude Code, Codex and Cursor. Setup does not register it, and it runs
 host holds it open.
 
 For evaluating or training a search agent, a search can be dated, the web as it was saved at a
-past instant (`as_of`, or `jevlin search --as-of`), and tagged with the rollout of the run it
-belongs to (`rollout`, or `--rollout-question`, `--rollout-group` and `--rollout-id`), in a
-`--stdin` request, through the MCP search tool or at a terminal: see
+past instant (`as_of`, or `jevlin search --as-of`), and a search or a page read can be tagged
+with the rollout of the run it belongs to (`rollout` in a `search --stdin` or `fetch --stdin`
+request and on the MCP search and fetch tools, or `--rollout-question`, `--rollout-group` and
+`--rollout-id` on `jevlin search`); a tagged read is kept with no page content. See
 [reference, Dated search and dated reads](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#dated-search-and-dated-reads)
 and [Rollout tags](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#rollout-tags).
 

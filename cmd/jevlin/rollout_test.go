@@ -126,11 +126,12 @@ func TestARolloutTagGoesOutAsGiven(t *testing.T) {
 	}
 }
 
-// tools/list offers rollout on the search tool, optional, as an object of
-// exactly the router's three ids, two of them required, each held to the
-// router's shape; the tool's own description says what it is for. fetch
-// takes no tag: the router does not accept one there yet.
-func TestTheSearchToolOffersARolloutTag(t *testing.T) {
+// tools/list offers rollout on the search tool and the fetch tool alike,
+// optional, as an object of exactly the router's three ids, two of them
+// required, each held to the router's shape; each tool's own description
+// says what it is for. Until the router took a tag on a read, this test held
+// fetch to offering none; it now holds fetch to search's schema.
+func TestTheSearchAndFetchToolsOfferARolloutTag(t *testing.T) {
 	_, msgs, _ := runMCP(t, rolloutEnv, []string{mcpInitialize, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`})
 	tools, _ := msgs[1]["result"].(map[string]any)["tools"].([]any)
 	byName := map[string]map[string]any{}
@@ -138,23 +139,49 @@ func TestTheSearchToolOffersARolloutTag(t *testing.T) {
 		tool := raw.(map[string]any)
 		byName[tool["name"].(string)] = tool
 	}
-	search, fetch := byName["search"], byName["fetch"]
-	if search == nil || fetch == nil {
-		t.Fatalf("tools/list lacks search or fetch: %v", tools)
+	for _, name := range []string{"search", "fetch"} {
+		t.Run(name, func(t *testing.T) {
+			tool := byName[name]
+			if tool == nil {
+				t.Fatalf("tools/list lacks %s: %v", name, tools)
+			}
+			if desc, _ := tool["description"].(string); !strings.Contains(desc, "rollout") {
+				t.Errorf("the %s tool's description does not mention the rollout tag: %s", name, desc)
+			}
+			schema := tool["inputSchema"].(map[string]any)
+			for _, r := range schema["required"].([]any) {
+				if r == "rollout" {
+					t.Errorf("%s requires rollout", name)
+				}
+			}
+			prop, _ := schema["properties"].(map[string]any)["rollout"].(map[string]any)
+			if prop == nil {
+				t.Fatalf("%s's schema has no rollout", name)
+			}
+			checkRolloutSchema(t, prop)
+		})
 	}
-	if desc, _ := search["description"].(string); !strings.Contains(desc, "rollout") {
-		t.Errorf("the search tool's description does not mention the rollout tag: %s", desc)
-	}
-	schema := search["inputSchema"].(map[string]any)
-	for _, r := range schema["required"].([]any) {
-		if r == "rollout" {
-			t.Error("search requires rollout")
+	// The same tag on both: only the words that name what it tags differ.
+	shape := func(name string) map[string]any {
+		schema, _ := byName[name]["inputSchema"].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		prop, _ := props["rollout"].(map[string]any)
+		out := map[string]any{}
+		for k, v := range prop {
+			if k != "description" {
+				out[k] = v
+			}
 		}
+		return out
 	}
-	prop, _ := schema["properties"].(map[string]any)["rollout"].(map[string]any)
-	if prop == nil {
-		t.Fatal("search's schema has no rollout")
+	if a, b := shape("search"), shape("fetch"); !jsonEqual(a, b) {
+		t.Errorf("search's rollout %v and fetch's %v differ", a, b)
 	}
+}
+
+// checkRolloutSchema holds one tool's rollout property to the router's tag.
+func checkRolloutSchema(t *testing.T, prop map[string]any) {
+	t.Helper()
 	if desc, _ := prop["description"].(string); prop["type"] != "object" || prop["additionalProperties"] != false ||
 		!strings.Contains(desc, "question_id") || !strings.Contains(desc, "rollout_id") {
 		t.Errorf("rollout is %v", prop)
@@ -185,9 +212,6 @@ func TestTheSearchToolOffersARolloutTag(t *testing.T) {
 			}
 		}
 	}
-	if _, has := fetch["inputSchema"].(map[string]any)["properties"].(map[string]any)["rollout"]; has {
-		t.Error("fetch offers rollout, which the router's fetch does not take")
-	}
 }
 
 // Every id of the router's shape goes out exactly as written: each of the
@@ -205,14 +229,14 @@ func TestEveryIDOfTheRoutersShapeGoesOutAsWritten(t *testing.T) {
 	}
 }
 
-// A tag that is not of the router's shape is refused here, before anything
-// is sent, with the router's own code and a message that names what is
-// wrong; never dropped, and never sent changed.
-func TestARolloutTagThatCannotBeSentIsRefusedHere(t *testing.T) {
+// rolloutRefusalCase is one tag this client refuses before sending, and a
+// word its message must name. The cases are the same for a search and for a
+// read: one rule, one parser.
+type rolloutRefusalCase struct{ name, rollout, says string }
+
+func rolloutRefusalCases() []rolloutRefusalCase {
 	long := strings.Repeat("x", 129)
-	for _, tc := range []struct {
-		name, rollout, says string
-	}{
+	return []rolloutRefusalCase{
 		{"null", `null`, "null"},
 		{"a string", `"q1/r1"`, "object"},
 		{"an array", `["q1","r1"]`, "object"},
@@ -235,7 +259,14 @@ func TestARolloutTagThatCannotBeSentIsRefusedHere(t *testing.T) {
 		{"a key in another case", `{"Question_ID":"q1","rollout_id":"r1"}`, "Question_ID"},
 		{"a key named twice", `{"question_id":"q1","question_id":"q2","rollout_id":"r1"}`, "question_id"},
 		{"a key named twice, once escaped", `{"question_id":"q1","rollout_id":"r1","rollout` + rolloutBackslash + `u005fid":"r2"}`, "rollout_id"},
-	} {
+	}
+}
+
+// A tag that is not of the router's shape is refused here, before anything
+// is sent, with the router's own code and a message that names what is
+// wrong; never dropped, and never sent changed.
+func TestARolloutTagThatCannotBeSentIsRefusedHere(t *testing.T) {
+	for _, tc := range rolloutRefusalCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			if strings.Contains(tc.name, "escaped") && !strings.Contains(tc.rollout, rolloutBackslash) {
 				t.Fatalf("the escaped case carries no escape: %s", tc.rollout)

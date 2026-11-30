@@ -158,10 +158,8 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 	if ierr := refuseRepeatedAsOf(raw); ierr != nil {
 		return machineSearchRequest{}, ierr
 	}
-	// Two tags would go out as one of them, chosen by position: a search
-	// counted in a rollout its caller may not have meant.
-	if topLevelKeyCount(raw, "rollout") > 1 {
-		return machineSearchRequest{}, inputErrorf(codeRolloutInvalid, `"rollout" is named more than once; send one tag`)
+	if ierr := refuseRepeatedRollout(raw); ierr != nil {
+		return machineSearchRequest{}, ierr
 	}
 
 	dec := json.NewDecoder(strings.NewReader(string(raw)))

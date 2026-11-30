@@ -35,7 +35,8 @@ func mcpTools() []mcpTool {
 			Name: "fetch",
 			Description: "Read pages from your recent searches in full, up to five per call, each by the source_id a " +
 				"search returned or by its url. Set query to the fact you need and each page's text starts at the " +
-				"part that matches it.",
+				"part that matches it. In a training or evaluation run, rollout tags the read with the rollout it " +
+				"belongs to, as on the search.",
 			InputSchema: fetchInputSchema(),
 		},
 		{
@@ -133,15 +134,16 @@ func searchInputSchema() map[string]any {
 				"description": `"refresh" runs the search live rather than from a recent cached result, for questions about what is happening now.`},
 			"as_of": stringProp("Optional. An RFC 3339 time with a zone: return the web as it was saved at or before then " +
 				"(up to 365 days back). For evaluating or backtesting on questions whose answers came later."),
-			"rollout": rolloutSchema(),
+			"rollout": rolloutSchema("search"),
 		},
 	}
 }
 
-// rolloutSchema is the search tool's rollout tag: an object of exactly the
-// router's three ids, question_id and rollout_id required, each held to
-// rolloutIDPattern.
-func rolloutSchema() map[string]any {
+// rolloutSchema is the rollout tag the search and fetch tools take, the same
+// on both: an object of exactly the router's three ids, question_id and
+// rollout_id required, each held to rolloutIDPattern. what names the call it
+// tags, "search" or "read", in the description alone.
+func rolloutSchema(what string) map[string]any {
 	id := func(desc string) map[string]any {
 		return map[string]any{"type": "string", "description": desc, "pattern": rolloutIDPattern.String(),
 			"minLength": 1, "maxLength": rolloutIDMax}
@@ -150,10 +152,10 @@ func rolloutSchema() map[string]any {
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             []string{"question_id", "rollout_id"},
-		"description": "Optional. Tags this search with the rollout of a training or evaluation run it belongs to: " +
+		"description": "Optional. Tags this " + what + " with the rollout of a training or evaluation run it belongs to: " +
 			"question_id and rollout_id, and group_id for a group of rollouts, each 1 to 128 of A-Z, a-z, 0-9, " +
-			"'.', '_', ':' and '-'. Send the same ids on every search of one rollout. The tag changes nothing " +
-			"about the results; a tag that is not of this shape is refused, never dropped.",
+			"'.', '_', ':' and '-'. Send the same ids on every search and read of one rollout. The tag changes " +
+			"nothing about the results; a tag that is not of this shape is refused, never dropped.",
 		"properties": map[string]any{
 			"question_id": id("The question the rollout answers."),
 			"group_id":    id("Optional. The group of rollouts this one belongs to, such as a training step."),
@@ -190,6 +192,7 @@ func fetchInputSchema() map[string]any {
 			"query":     stringProp("The fact you need; each page's text starts at the part that matches it."),
 			"as_of": stringProp("Optional. An RFC 3339 time with a zone: read each page as it was saved at or before then " +
 				"(up to 365 days back), the same cutoff as the search that found it."),
+			"rollout": rolloutSchema("read"),
 		},
 	}
 }

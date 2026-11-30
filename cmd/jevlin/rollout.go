@@ -154,6 +154,19 @@ func decodeRolloutTag(raw json.RawMessage) (*rolloutTag, *inputError) {
 	return tag, nil
 }
 
+// refuseRepeatedRollout refuses a --stdin request, a search's or a read's,
+// that names "rollout" more than once at its top level: encoding/json keeps
+// the last of two, so the request would go out with one of the tags, chosen
+// by position, and be counted in a rollout its caller may not have meant.
+// The keys are read as JSON tokens (topLevelKeyCount), so an escaped
+// spelling is the same key.
+func refuseRepeatedRollout(raw []byte) *inputError {
+	if topLevelKeyCount(raw, "rollout") > 1 {
+		return inputErrorf(codeRolloutInvalid, `"rollout" is named more than once; send one tag`)
+	}
+	return nil
+}
+
 // boundedKey is a key the caller wrote, cut to a bound for a message: the
 // envelope is what a model reads.
 func boundedKey(key string) string {

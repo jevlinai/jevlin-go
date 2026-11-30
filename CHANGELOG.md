@@ -24,7 +24,12 @@ rewritten to match newer behaviour; the newer entry says what changed.
   flags go before the query words, and one after them, as `--rollout-id r1` or
   `--rollout-id=r1`, is refused, while after `--` every word is searched as text. A search
   without a tag sends exactly what it sent before.
-  `fetch` takes no tag.
+- **Rollout tags on a read.** The same `"rollout"` goes on a `fetch --stdin` request and the MCP
+  `fetch` tool, held to the same rule by the same code, with the same refusals; `fetch` has no
+  command-line form, so it has no flags. For an account that keeps content the router keeps each
+  page of a tagged read as a step of kind `"read"` of that rollout, with no page content, and the
+  step's `cost_micros` and the totals' `read_cost_micros` are what the ledger bills you: 0 for a
+  read on your own provider key. A read without a tag sends exactly what it sent before.
 - **`jevlin mcp` refuses a member named twice.** A `tools/call` whose `params` carry
   `"arguments"` or `"name"` twice, in any case or spelling, is refused as invalid params, and a
   message carrying `"params"`, `"method"`, `"id"` or `"jsonrpc"` twice as an invalid request.
