@@ -215,6 +215,7 @@ this account's own recent search results, and only to an account that can fetch.
 | `offset` | 0 or more: where in each page's text to start. Pass a page's `next_offset` to read on. |
 | `query` | Up to 500 characters, not blank: the router starts a long page's text near the part that matches. |
 | `as_of` | An RFC 3339 time with a zone: a [dated read](#dated-search-and-dated-reads), each page as it was saved at or before then. Absent, the read is live. |
+| `rollout` | The search's [rollout tag](#rollout-tags), held to the same rule: `{"question_id": "…", "group_id": "…", "rollout_id": "…"}`, `group_id` optional. Absent, the read is untagged. |
 
 Every malformed value, and any other field, answers `fix_input` before the router is called. A
 field is spelled exactly as above: `Pages` or `VERSION` is `unknown_field`. On
@@ -275,21 +276,28 @@ Nothing here sends a refused request again; on a 429 the caller waits and asks a
 
 ### Rollout tags
 
-`rollout` tags a search with the rollout of a training or evaluation run it belongs to, for a
-trainer that groups its data as question, group of rollouts, rollout and the rollout's searches:
+`rollout` tags a search, or a page read (`fetch`), with the rollout of a training or evaluation
+run it belongs to, for a trainer that groups its data as question, group of rollouts, rollout and
+the rollout's searches and reads. A search, and a read of one of its pages:
 
 ```json
 {"version":1,"query":"fed rate decision march 2026","as_of":"2026-03-01T00:00:00Z",
  "rollout":{"question_id":"fed-march-2026","group_id":"step-412","rollout_id":"step-412.r3"}}
 ```
 
+```json
+{"version":1,"pages":[{"source_id":"s_…"}],"as_of":"2026-03-01T00:00:00Z",
+ "rollout":{"question_id":"fed-march-2026","group_id":"step-412","rollout_id":"step-412.r3"}}
+```
+
 On the command line the same tag is
-`--rollout-question fed-march-2026 --rollout-group step-412 --rollout-id step-412.r3`, and
-through `jevlin mcp` it is the `search` tool's `rollout`.
+`--rollout-question fed-march-2026 --rollout-group step-412 --rollout-id step-412.r3` (`search`
+only: `fetch` has no command-line form), on `fetch --stdin` it is the request's `rollout`, and
+through `jevlin mcp` it is the `search` and `fetch` tools' `rollout`.
 `question_id` and `rollout_id` are required and `group_id` is optional; each is 1 to 128
 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`, and goes to the router as written. Send
-the same ids on every search of one rollout. The router keeps the tag with the search for an
-account that keeps content, and groups the searches of one rollout for its rollout summary
+the same ids on every search and read of one rollout. The router keeps the tag with the search
+for an account that keeps content, and groups the searches of one rollout for its rollout summary
 (`GET /v1/rollouts/summary`) and export (`GET /v1/rollouts/export`); an account that keeps none is
 served as without the tag, and nothing of it is kept. The tag never reaches a search index,
 changes nothing about how the search is served, cached or billed, and is not echoed in the
@@ -320,7 +328,17 @@ The router refuses a tag of another shape, for every account, with 400 `rollout_
 keeps no content: its search is served as usual, and nothing of the tag is kept. Neither refusal
 is sent again, and neither retry a search may make ([Bounds](#bounds)) leaves the tag out.
 
-`fetch` takes no tag.
+**On a read.** `fetch` takes the same tag, held to the same rule by the same code, with the same
+refusals, codes and exit statuses as a search; there is no command-line form, and a fetch is never
+retried. For an account that keeps content, the router keeps each page of a tagged read that it
+answers `200` as a step of kind `"read"` of that rollout in the export, counted in the summary:
+the read's `request_id`, the page's place in the request, its URL, the search that returned it,
+`status` and `reason`, `as_of`, `cost_micros`, `latency_ms` and `cached`, and **no page content**,
+whatever the page said. A read step's `cost_micros`, and the `read_cost_micros` of the export's and
+the summary's totals, are what the ledger bills you: 0 for a read on your own provider key, though
+the fetch response shows the modelled price. An account that keeps no content keeps nothing of
+the tag, and the router answers its reads `403 fetch_unavailable` in any case
+([Reading a page in full](#reading-a-page-in-full)).
 
 ### Asking a decision model
 
@@ -402,7 +420,7 @@ closes its stdin. stdout carries nothing but protocol messages.
 
 | what | value |
 |---|---|
-| A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has exactly the request's fields. The `search` tool's `rollout` is an object of `question_id`, `rollout_id` and an optional `group_id`, each with the [rollout tag](#rollout-tags)'s pattern, so a host that checks a schema refuses a tag of another shape before it calls. |
+| A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has exactly the request's fields. The `search` and `fetch` tools' `rollout` is the same object of `question_id`, `rollout_id` and an optional `group_id`, each with the [rollout tag](#rollout-tags)'s pattern, so a host that checks a schema refuses a tag of another shape before it calls. |
 | The answer | The envelope `--stdin` prints, as the result's one text item and, from protocol revision 2025-06-18 on, as `structuredContent` too. |
 | A refused request, or a call before setup or without a key | A tool result with `isError` set and that envelope's `code` and `action`. The server keeps running. |
 | A member named twice | Refused, never read as the last of the two: `name` or `arguments` twice in a `tools/call`, in any case or spelled with an escape, is invalid params (-32602), and `jsonrpc`, `id`, `method` or `params` twice in a request is an invalid request (-32600), answered with no id when the id is the one repeated. No tool runs. |
