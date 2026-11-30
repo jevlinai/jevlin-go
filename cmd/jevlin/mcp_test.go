@@ -839,3 +839,60 @@ func TestADecideCallKeepsStdoutToJSONRPCWithTheLogOn(t *testing.T) {
 		t.Errorf("stderr %q does not log the decide call", stderr)
 	}
 }
+
+// A member named twice is read by encoding/json as the last of the two,
+// whatever its case, so a tools/call carrying "arguments" and "Arguments"
+// would run the untagged search of the two with no error, and "name" twice
+// would run whichever tool came last. Each is refused as invalid params
+// before any tool runs, an escaped spelling included; the same member twice
+// in the message itself ("params" twice) is an invalid request.
+func TestAMemberNamedTwiceIsRefusedBeforeAnyToolRuns(t *testing.T) {
+	bs := string(rune(92))
+	tagged := `{"query":"q","rollout":{"question_id":"q1","rollout_id":"r1"}}`
+	for _, tc := range []struct {
+		name, message string
+		code          float64
+	}{
+		{"arguments and Arguments", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":` + tagged + `,"Arguments":{"query":"q"}}}`, rpcInvalidParams},
+		{"arguments twice", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":` + tagged + `,"arguments":{"query":"q"}}}`, rpcInvalidParams},
+		{"arguments twice, once escaped", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":` + tagged + `,"argument` + bs + `u0073":{"query":"q"}}}`, rpcInvalidParams},
+		{"name and Name", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","Name":"fetch","arguments":` + tagged + `}}`, rpcInvalidParams},
+		{"params and Params", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","arguments":` + tagged + `},"Params":{"name":"search","arguments":{"query":"q"}}}`, rpcInvalidRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr, cfg, _ := newFakeRouter(t, okHandler(routerBody))
+			_, msgs, _ := runMCP(t, rolloutEnv, []string{mcpInitialize, tc.message}, "-config", cfg)
+			if len(msgs) != 2 {
+				t.Fatalf("%d answers, want 2", len(msgs))
+			}
+			if _, isError := msgs[1]["error"]; !isError {
+				t.Fatalf("answered with a result, not an error: %v", msgs[1]["result"])
+			}
+			if got := rpcErrorCode(t, msgs[1]); got != tc.code {
+				t.Errorf("error code %v, want %v", got, tc.code)
+			}
+			if len(fr.reqs) != 0 {
+				_, body := fr.last(t)
+				t.Errorf("%d requests reached the router: %s", len(fr.reqs), body)
+			}
+		})
+	}
+	t.Run("a notification is still never answered", func(t *testing.T) {
+		_, msgs, _ := runMCP(t, rolloutEnv, []string{mcpInitialize,
+			`{"jsonrpc":"2.0","method":"notifications/initialized","params":{},"Params":{}}`})
+		if len(msgs) != 1 {
+			t.Errorf("%d answers, want only initialize's: %v", len(msgs), msgs)
+		}
+	})
+	t.Run("one arguments in another case is still read", func(t *testing.T) {
+		fr, cfg, _ := newFakeRouter(t, okHandler(routerBody))
+		_, msgs, _ := runMCP(t, rolloutEnv, []string{mcpInitialize,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search","Arguments":` + tagged + `}}`}, "-config", cfg)
+		if env, isError := toolEnvelope(t, msgs[1]); isError || len(fr.reqs) != 1 {
+			t.Fatalf("isError %v envelope %v, %d requests", isError, env, len(fr.reqs))
+		}
+		if _, body := fr.last(t); !strings.Contains(string(body), `"rollout":{"question_id":"q1","rollout_id":"r1"}`) {
+			t.Errorf("body %s lost the tag", body)
+		}
+	})
+}

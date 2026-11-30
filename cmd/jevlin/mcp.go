@@ -284,6 +284,16 @@ func (s *mcpServer) handle(line []byte) {
 		s.notification(method)
 		return
 	}
+	// A request is not answered as the last of two of its members. A
+	// notification is never answered at all, so this comes after it; an id
+	// named twice is not one to answer to.
+	if k := repeatedMember(line, "jsonrpc", "id", "method", "params"); k != "" {
+		if k == "id" {
+			id = nil
+		}
+		s.reply(rpcErrorResponse(id, rpcInvalidRequest, "the message names "+strconv.Quote(k)+" more than once"))
+		return
+	}
 	var version string
 	if json.Unmarshal(m.JSONRPC, &version) != nil || version != "2.0" || id == nil {
 		s.reply(rpcErrorResponse(id, rpcInvalidRequest, `a request needs "jsonrpc": "2.0" and a string or number id`))
@@ -338,6 +348,41 @@ func (s *mcpServer) dispatch(method string, params json.RawMessage) (any, *rpcEr
 		return s.callTool(params)
 	}
 	return nil, &rpcError{Code: rpcMethodNotFound, Message: "this server has no method " + strconv.Quote(method)}
+}
+
+// repeatedMember is the first of names that obj, a JSON object, carries more
+// than once, or "" when it carries each at most once. encoding/json matches
+// a member to a struct field without regard to case and keeps the last of
+// two, so "arguments" beside "Arguments" would run the second with no error;
+// the keys are matched the same way, and read as JSON tokens, so an escaped
+// spelling is the same key. Anything that is not an object is left to the
+// decoder.
+func repeatedMember(obj []byte, names ...string) string {
+	dec := json.NewDecoder(bytes.NewReader(obj))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return ""
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		key, _ := t.(string)
+		for _, name := range names {
+			if strings.EqualFold(key, name) {
+				if seen[name] {
+					return name
+				}
+				seen[name] = true
+			}
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 // paramsObject decodes params as the JSON object each method takes. Absent
@@ -396,6 +441,9 @@ func (s *mcpServer) callTool(params json.RawMessage) (any, *rpcError) {
 	var p struct {
 		Name      *string         `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
+	}
+	if k := repeatedMember(params, "name", "arguments"); k != "" {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "tools/call names " + strconv.Quote(k) + " more than once"}
 	}
 	if !paramsObject(params, &p) || p.Name == nil {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: `tools/call needs "name"`}
