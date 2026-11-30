@@ -606,7 +606,8 @@ read about the behaviour, the line ends with a pointer to that section of `docs/
   `rollout.go` owns a search's rollout tag (`rollout` on `--stdin` and the MCP search tool,
   `-rollout-question`, `-rollout-group` and `-rollout-id` on the command line): held to the
   router's shape before anything is sent and refused as `rollout_invalid`, never dropped and never
-  sent changed, and left in by both retries (`rollout_test.go`);
+  sent changed, and left in by both retries; a rollout flag after the query words, bare or with
+  `=value`, is refused rather than searched for (`rolloutFlagAmongWords`) (`rollout_test.go`);
   `machine.go` owns the header, the action set
   and the exit/status correspondence; `report_json.go` owns `status`/`doctor`/`connect` JSON.
   `search_protocol_test.go` and `report_json_test.go` guard them.

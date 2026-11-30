@@ -309,8 +309,9 @@ On the command line the two required flags go together, with `--rollout-group` o
 them: a missing one, an empty value, a value of another shape or a flag given twice is exit 2
 with a message naming the flag, and any of the three beside `--stdin`, whose request carries
 `rollout` itself, is `invalid_flags`. The flags go before the query words: the flag parser stops
-at the first word, so a rollout flag after them would be searched for and the search sent
-untagged; it is refused, exit 2, and nothing is sent.
+at the first word, so a rollout flag after them, with one dash or two and as `--rollout-id r1` or
+`--rollout-id=r1`, would be searched for and the search sent untagged; it is refused, exit 2, and
+nothing is sent.
 
 The router refuses a tag of another shape, for every account, with 400 `rollout_invalid`, exit 3,
 `fix_input`, under its own message. A tag of this shape is never refused for an account that
