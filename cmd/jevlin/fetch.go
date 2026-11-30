@@ -87,6 +87,10 @@ type machineFetchRequest struct {
 	// asOf is a dated read's cutoff, as the caller wrote it: each page as it
 	// was saved at or before then. nil for a live read.
 	asOf *string
+	// rollout is the read's rollout tag, held to the search's rule by the
+	// search's own decoder (rollout.go), exactly as the caller gave it; nil
+	// for an untagged read.
+	rollout *rolloutTag
 }
 
 type wireFetchRequest struct {
@@ -96,6 +100,7 @@ type wireFetchRequest struct {
 	Offset   json.RawMessage `json:"offset"`
 	Query    json.RawMessage `json:"query"`
 	AsOf     json.RawMessage `json:"as_of"`
+	Rollout  json.RawMessage `json:"rollout"`
 }
 
 type wireFetchPage struct {
@@ -112,6 +117,9 @@ func decodeMachineFetchRequest(r io.Reader) (machineFetchRequest, *inputError) {
 		return machineFetchRequest{}, ierr
 	}
 	if ierr := refuseRepeatedAsOf(raw); ierr != nil {
+		return machineFetchRequest{}, ierr
+	}
+	if ierr := refuseRepeatedRollout(raw); ierr != nil {
 		return machineFetchRequest{}, ierr
 	}
 	var wire wireFetchRequest
@@ -154,6 +162,13 @@ func decodeMachineFetchRequest(r io.Reader) (machineFetchRequest, *inputError) {
 			return machineFetchRequest{}, ierr
 		}
 		req.asOf = &asOf
+	}
+	if len(wire.Rollout) > 0 {
+		tag, ierr := decodeRolloutTag(wire.Rollout)
+		if ierr != nil {
+			return machineFetchRequest{}, ierr
+		}
+		req.rollout = tag
 	}
 	return req, nil
 }
@@ -294,6 +309,9 @@ func (r machineFetchRequest) body() map[string]any {
 	}
 	if r.asOf != nil {
 		body["as_of"] = *r.asOf
+	}
+	if r.rollout != nil {
+		body["rollout"] = r.rollout
 	}
 	return body
 }
@@ -562,15 +580,25 @@ flags:
 
 the request:
   pages (1 to 5, each a source_id from a search's result, or a url), and
-  optionally max_chars (1000 to 50000), offset, query and as_of. as_of, an
-  RFC 3339 time with a zone, reads each page as it was saved at or before
-  then; result.as_of echoes the cutoff. On such a read a page can come back
-  failed with reason "blocked" (the site does not allow its saved copies to
-  be read) or "not_saved_at_as_of" (no copy was saved by then); neither is
+  optionally max_chars (1000 to 50000), offset, query, as_of and rollout.
+  as_of, an RFC 3339 time with a zone, reads each page as it was saved at or
+  before then; result.as_of echoes the cutoff. On such a read a page can come
+  back failed with reason "blocked" (the site does not allow its saved copies
+  to be read) or "not_saved_at_as_of" (no copy was saved by then); neither is
   an error, and the call still answers ok. An empty or non-string as_of is
   refused here; the router refuses one it cannot serve (as_of_not_enabled,
   as_of_invalid, as_of_out_of_range, 429 as_of_rate_limited with
   retry_after_ms), with its own code and message.
+
+rollout tags (rollout):
+  {"question_id": "...", "group_id": "..." (optional), "rollout_id": "..."},
+  the search's tag, held to the search's rule (jevlin help search): one of
+  another shape is refused here before anything is sent, never dropped
+  (rollout_invalid, fix_input), and the router refuses one with the same
+  code. For an account that keeps content, the router keeps each page of a
+  tagged read as a step of kind "read" of that rollout, with
+  no page content; its cost_micros is what the ledger bills, 0 on your own
+  provider key. The tag changes nothing about the pages read.
 
 exit status: as for jevlin search.
 
