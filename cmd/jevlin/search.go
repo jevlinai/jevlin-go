@@ -350,6 +350,11 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		}
 		rollout = tag
 		query = strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if flag, ok := rolloutFlagAmongWords(fs.Args()); ok {
+			fmt.Fprintf(stderr, "jevlin search: %s after the query words would be searched for, not read as a flag; "+
+				"put the flags before the query: jevlin search [flags] <query words>\n", flag)
+			return exitUsage
+		}
 		if query == "" {
 			fmt.Fprintln(stderr, "jevlin search: a query is required: jevlin search [-tier fast] [-format model] <query words>, or --stdin")
 			return exitUsage

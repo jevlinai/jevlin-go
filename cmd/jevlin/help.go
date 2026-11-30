@@ -221,7 +221,8 @@ rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   searches of one rollout for its rollout summary and export; the tag changes
   nothing about the results. A tag of any other shape is refused here before
   anything is sent, never dropped (rollout_invalid, fix_input); the router
-  refuses one with the same code.
+  refuses one with the same code. The -rollout flags go before the query
+  words, and one after them is refused.
 
 exit status:
   0  the router answered with a valid search response

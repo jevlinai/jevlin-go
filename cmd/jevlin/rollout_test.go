@@ -14,6 +14,12 @@ import (
 // rolloutEnv is a key and no trace, so a body is the same bytes on every run.
 var rolloutEnv = map[string]string{"JEVLIN_API_KEY": "sr-fictional", "JEVLIN_TRACE": "off"}
 
+// rolloutBackslash is one backslash, built from its code point, so that a
+// JSON escape in a test (a backslash, u and four hex digits) reaches the
+// file as written: an earlier version of an escaped case here lost its
+// escape on the way, and tested a plain duplicate under the escaped name.
+var rolloutBackslash = string(rune(92))
+
 // rolloutBodyCase is one search through one path, with or without a group,
 // and the body the router receives for it untagged.
 type rolloutBodyCase struct {
@@ -228,9 +234,12 @@ func TestARolloutTagThatCannotBeSentIsRefusedHere(t *testing.T) {
 		{"another key", `{"question_id":"q1","rollout_id":"r1","reward":1}`, "reward"},
 		{"a key in another case", `{"Question_ID":"q1","rollout_id":"r1"}`, "Question_ID"},
 		{"a key named twice", `{"question_id":"q1","question_id":"q2","rollout_id":"r1"}`, "question_id"},
-		{"a key named twice, once escaped", `{"question_id":"q1","rollout_id":"r1","rollout_id":"r2"}`, "rollout_id"},
+		{"a key named twice, once escaped", `{"question_id":"q1","rollout_id":"r1","rollout` + rolloutBackslash + `u005fid":"r2"}`, "rollout_id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if strings.Contains(tc.name, "escaped") && !strings.Contains(tc.rollout, rolloutBackslash) {
+				t.Fatalf("the escaped case carries no escape: %s", tc.rollout)
+			}
 			fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
 			code, out, _ := runSearchStdin(t, fixedSearchOps(root), rolloutEnv,
 				`{"version":1,"query":"q","rollout":`+tc.rollout+`}`, "-config", cfg)
@@ -247,15 +256,20 @@ func TestARolloutTagThatCannotBeSentIsRefusedHere(t *testing.T) {
 			}
 		})
 	}
-	t.Run("rollout named twice", func(t *testing.T) {
-		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
-		code, out, _ := runSearchStdin(t, fixedSearchOps(root), rolloutEnv,
-			`{"version":1,"query":"q","rollout":{"question_id":"q1","rollout_id":"r1"},"rollout":{"question_id":"q2","rollout_id":"r2"}}`,
-			"-config", cfg)
-		if env := decodeEnvelope(t, out); code != exitUsage || env["code"] != "rollout_invalid" || len(fr.reqs) != 0 {
-			t.Errorf("exit %d envelope %v, %d requests", code, env, len(fr.reqs))
-		}
-	})
+	for _, tc := range []struct{ name, second string }{
+		{"rollout named twice", `"rollout"`},
+		{"rollout named twice, once escaped", `"rol` + rolloutBackslash + `u006cout"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+			code, out, _ := runSearchStdin(t, fixedSearchOps(root), rolloutEnv,
+				`{"version":1,"query":"q","rollout":{"question_id":"q1","rollout_id":"r1"},`+tc.second+`:{"question_id":"q2","rollout_id":"r2"}}`,
+				"-config", cfg)
+			if env := decodeEnvelope(t, out); code != exitUsage || env["code"] != "rollout_invalid" || len(fr.reqs) != 0 {
+				t.Errorf("exit %d envelope %v, %d requests", code, env, len(fr.reqs))
+			}
+		})
+	}
 	t.Run("through MCP", func(t *testing.T) {
 		fr, cfg, _ := newFakeRouter(t, okHandler(routerBody))
 		_, msgs, _ := runMCP(t, rolloutEnv, []string{mcpInitialize,
@@ -288,6 +302,11 @@ func TestARolloutTagOnTheCommandLineIsHeldToTheSameRule(t *testing.T) {
 		{"an empty -rollout-id", []string{"-rollout-question", "q1", "-rollout-id", ""}, "-rollout-id"},
 		{"an empty -rollout-group", []string{"-rollout-question", "q1", "-rollout-group", "", "-rollout-id", "r1"}, "-rollout-group"},
 		{"a space", []string{"-rollout-question", "q 1", "-rollout-id", "r1"}, "-rollout-question"},
+		{"a leading space", []string{"-rollout-question", " q1", "-rollout-id", "r1"}, "-rollout-question"},
+		{"a trailing space", []string{"-rollout-question", "q1", "-rollout-id", "r1 "}, "-rollout-id"},
+		{"a tab", []string{"-rollout-question", "q1", "-rollout-group", "g1\t", "-rollout-id", "r1"}, "-rollout-group"},
+		{"a carriage return", []string{"-rollout-question", "q1\r", "-rollout-id", "r1"}, "-rollout-question"},
+		{"a line feed", []string{"-rollout-question", "q1", "-rollout-id", "r1\n"}, "-rollout-id"},
 		{"a semicolon", []string{"-rollout-question", "q1", "-rollout-id", "r1;x"}, "-rollout-id"},
 		{"129 characters", []string{"-rollout-question", "q1", "-rollout-group", strings.Repeat("g", 129), "-rollout-id", "r1"}, "-rollout-group"},
 		{"a flag given twice", []string{"-rollout-question", "q1", "-rollout-id", "r1", "-rollout-id", "r2"}, "only once"},
@@ -312,6 +331,48 @@ func TestARolloutTagOnTheCommandLineIsHeldToTheSameRule(t *testing.T) {
 			if code != exitUsage || env["code"] != codeInvalidFlags || !strings.Contains(msg, `"rollout"`) || len(fr.reqs) != 0 {
 				t.Errorf("%s: exit %d envelope %v, %d requests", flag, code, env, len(fr.reqs))
 			}
+		}
+	})
+}
+
+// A rollout flag written after the query words would be read by the flag
+// package as one more word to search for: the search would go out untagged,
+// with the ids in its query. It is refused instead, before anything is sent,
+// with one dash or two and with or without "=value". A word that names no
+// flag, such as one without the dash, is searched as written.
+func TestARolloutFlagAfterTheQueryWordsIsRefused(t *testing.T) {
+	for _, words := range [][]string{
+		{"-rollout-question", "q1", "-rollout-id", "r1"},
+		{"--rollout-question", "q1"},
+		{"-rollout-group", "g1"},
+		{"--rollout-group", "g1"},
+		{"-rollout-id", "r1"},
+		{"--rollout-id", "r1"},
+		{"--rollout-id=r1"},
+		{"-rollout-question=q1"},
+	} {
+		name := strings.Join(words, " ")
+		t.Run(name, func(t *testing.T) {
+			fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+			code, _, errOut := runSearch(t, fixedSearchOps(root), rolloutEnv, append([]string{"-config", cfg, "go", "release", "notes"}, words...)...)
+			flag, _, _ := strings.Cut(words[0], "=")
+			if code != exitUsage || !strings.Contains(errOut, "before the query") || !strings.Contains(errOut, strings.TrimLeft(flag, "-")) {
+				t.Errorf("exit %d, stderr %q; want exit 2 naming %s and saying flags go before the query", code, errOut, flag)
+			}
+			if len(fr.reqs) != 0 {
+				_, body := fr.last(t)
+				t.Errorf("%d requests reached the router: %s", len(fr.reqs), body)
+			}
+		})
+	}
+	t.Run("a word that names no flag", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+		code, _, errOut := runSearch(t, fixedSearchOps(root), rolloutEnv, "-config", cfg, "rollout-id", "semantics")
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if _, body := fr.last(t); !strings.Contains(string(body), `"query":"rollout-id semantics"`) {
+			t.Errorf("body %s does not search the words as written", body)
 		}
 	})
 }

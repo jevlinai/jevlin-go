@@ -11,15 +11,19 @@ package main
 // rollout silently missing from the router's export, and one silently
 // changed is a search counted in a rollout it was not part of. The router
 // refuses the same tags with the same code, so the rule is the router's;
-// this client is only stricter where the router would guess: a key spelled
-// in another case, a key or the tag named twice, and an empty or null
-// group_id, each refused rather than read one way or the other.
+// this client is stricter in four places, each refused rather than read one
+// way or the other: a key spelled in another case, which the router would
+// match; a key or the tag named twice, of which it would keep the last; an
+// empty or null group_id, which it reads as no group; and "rollout": null,
+// which it reads as no tag. Null is refused as a null as_of is: a field the
+// caller wrote asks for a tag, and leaving it out is the untagged search.
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -157,6 +161,26 @@ func boundedKey(key string) string {
 		return string([]rune(key)[:max]) + "…"
 	}
 	return key
+}
+
+// rolloutFlagAmongWords is the rollout flag one of the query words names,
+// with one dash or two and with or without "=value", as "-rollout-id", or
+// false when none does. The flag package stops at the first word that is not
+// a flag, so a rollout flag written after the query words is one more word to
+// search for: the search would go out untagged, with the ids in its query.
+func rolloutFlagAmongWords(words []string) (string, bool) {
+	for _, w := range words {
+		name, _, _ := strings.Cut(w, "=")
+		bare := strings.TrimPrefix(strings.TrimPrefix(name, "-"), "-")
+		if bare == name {
+			continue
+		}
+		switch bare {
+		case "rollout-question", "rollout-group", "rollout-id":
+			return "-" + bare, true
+		}
+	}
+	return "", false
 }
 
 // rolloutTagOfFlags is the tag the command line's -rollout-question,
