@@ -359,12 +359,59 @@ func TestARolloutFlagAfterTheQueryWordsIsRefused(t *testing.T) {
 			if code != exitUsage || !strings.Contains(errOut, "before the query") || !strings.Contains(errOut, strings.TrimLeft(flag, "-")) {
 				t.Errorf("exit %d, stderr %q; want exit 2 naming %s and saying flags go before the query", code, errOut, flag)
 			}
+			if !strings.Contains(errOut, "put -- before the words to search for them as text") {
+				t.Errorf("stderr %q does not name -- as the way to search for the word", errOut)
+			}
 			if len(fr.reqs) != 0 {
 				_, body := fr.last(t)
 				t.Errorf("%d requests reached the router: %s", len(fr.reqs), body)
 			}
 		})
 	}
+	// After an explicit "--" every word is query text, a word naming a
+	// rollout flag included, in every form: searched as written, as before
+	// the refusal existed. That holds after a boolean flag too.
+	for _, word := range []string{
+		"-rollout-question", "--rollout-question", "-rollout-question=q1", "--rollout-question=q1",
+		"-rollout-group", "--rollout-group", "-rollout-group=g1", "--rollout-group=g1",
+		"-rollout-id", "--rollout-id", "-rollout-id=r1", "--rollout-id=r1",
+	} {
+		for _, before := range [][]string{{"--"}, {"-fresh", "--"}} {
+			name := strings.Join(before, " ") + " " + word
+			t.Run(name, func(t *testing.T) {
+				fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+				code, _, errOut := runSearch(t, fixedSearchOps(root), rolloutEnv,
+					append(append([]string{"-config", cfg}, before...), word, "semantics")...)
+				if code != exitOK || len(fr.reqs) != 1 {
+					t.Fatalf("exit %d, %d requests: %s", code, len(fr.reqs), errOut)
+				}
+				if _, body := fr.last(t); !strings.Contains(string(body), `"query":"`+word+` semantics"`) {
+					t.Errorf("body %s does not search the words as written", body)
+				}
+			})
+		}
+	}
+	// A "--" among the query words is a query word itself, as it always was,
+	// and the words after it are searched as written too.
+	t.Run("a -- among the query words", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+		code, _, errOut := runSearch(t, fixedSearchOps(root), rolloutEnv, "-config", cfg, "go", "--", "-rollout-id", "x")
+		if code != exitOK || len(fr.reqs) != 1 {
+			t.Fatalf("exit %d, %d requests: %s", code, len(fr.reqs), errOut)
+		}
+		if _, body := fr.last(t); !strings.Contains(string(body), `"query":"go -- -rollout-id x"`) {
+			t.Errorf("body %s does not search the words as written", body)
+		}
+	})
+	// A "--" that is a flag's value does not end the flags: parsing stops at
+	// the first query word after it, and a rollout flag later is refused.
+	t.Run("a -- that is a flag's value", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+		code, _, errOut := runSearch(t, fixedSearchOps(root), rolloutEnv, "-config", cfg, "-tier", "--", "go", "-rollout-id", "r1")
+		if code != exitUsage || !strings.Contains(errOut, "before the query") || len(fr.reqs) != 0 {
+			t.Errorf("exit %d, %d requests, stderr %q; want exit 2 and nothing sent", code, len(fr.reqs), errOut)
+		}
+	})
 	t.Run("a word that names no flag", func(t *testing.T) {
 		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
 		code, _, errOut := runSearch(t, fixedSearchOps(root), rolloutEnv, "-config", cfg, "rollout-id", "semantics")
