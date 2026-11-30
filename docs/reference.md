@@ -311,7 +311,9 @@ with a message naming the flag, and any of the three beside `--stdin`, whose req
 `rollout` itself, is `invalid_flags`. The flags go before the query words: the flag parser stops
 at the first word, so a rollout flag after them, with one dash or two and as `--rollout-id r1` or
 `--rollout-id=r1`, would be searched for and the search sent untagged; it is refused, exit 2, and
-nothing is sent.
+nothing is sent. After `--`, which ends the flags, every word is query text:
+`jevlin search -- --rollout-id syntax` searches for those two words, as does a `--` among the
+query words for the words after it.
 
 The router refuses a tag of another shape, for every account, with 400 `rollout_invalid`, exit 3,
 `fix_input`, under its own message. A tag of this shape is never refused for an account that

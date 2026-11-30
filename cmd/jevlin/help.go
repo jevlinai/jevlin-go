@@ -223,6 +223,7 @@ rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   anything is sent, never dropped (rollout_invalid, fix_input); the router
   refuses one with the same code. The -rollout flags go before the query
   words; one after them, as -rollout-id r3 or -rollout-id=r3, is refused.
+  After --, every word is searched as text.
 
 exit status:
   0  the router answered with a valid search response

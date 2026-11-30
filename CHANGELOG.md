@@ -22,7 +22,8 @@ rewritten to match newer behaviour; the newer entry says what changed.
   the results. A tag of any other shape is refused before anything is sent (`rollout_invalid`),
   never dropped, and neither retry a search may make leaves it out; on the command line the
   flags go before the query words, and one after them, as `--rollout-id r1` or
-  `--rollout-id=r1`, is refused. A search without a tag sends exactly what it sent before.
+  `--rollout-id=r1`, is refused, while after `--` every word is searched as text. A search
+  without a tag sends exactly what it sent before.
   `fetch` takes no tag.
 - **`jevlin mcp` refuses a member named twice.** A `tools/call` whose `params` carry
   `"arguments"` or `"name"` twice, in any case or spelling, is refused as invalid params, and a
