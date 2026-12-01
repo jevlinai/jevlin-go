@@ -35,6 +35,14 @@ rewritten to match newer behaviour; the newer entry says what changed.
   message carrying `"params"`, `"method"`, `"id"` or `"jsonrpc"` twice as an invalid request.
   Each used to be read as the last of the two, so a tagged search could run untagged with no
   error.
+- **`jevlin search` refuses `--as-of` after the query words.** The flag parser stops at the
+  first query word, so `jevlin search what changed --as-of 2026-11-05` searched those five words
+  live, with no cutoff, and said nothing. `--as-of` there is now refused, exit 2, with nothing
+  sent, as a rollout flag there is, and so are the other flags that change what is sent:
+  `--fresh`, which would have let a cached result through, `-tier` and `-view`. Each is refused
+  with one dash or two and with or without `=value`; after `--` every word is still searched as
+  text, and `-config`, `-format` and `-timeout` after the query words are still searched for as
+  words.
 
 ## v0.9.0 — 2026-11-27
 

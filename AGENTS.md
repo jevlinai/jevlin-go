@@ -581,7 +581,13 @@ read about the behaviour, the line ends with a pointer to that section of `docs/
   version rendered without one. `key_binding_test.go` holds each sender to zero connections
   for another origin. For participants:
   [reference, Credentials](docs/reference.md#credentials).
-- **The search protocol** — `search.go` owns the request and the fail-open trace;
+- **The search protocol** — `search.go` owns the request and the fail-open trace, and on the
+  command line refuses a flag that changes the request (`requestFlags`: `-tier`, `-view`,
+  `-fresh`, `-as-of` and the rollout flags) written after the query words, bare or with
+  `=value`, rather than searching for it and sending the search without it, unless it follows a
+  `--` that ended the flags, walked as the flag parser walks them (`requestFlagAmongWords`,
+  `parsedPastDelimiter`), or one among the query words
+  (`TestAFlagThatChangesTheRequestIsRefusedAfterTheQueryWords`);
   `search_protocol.go` owns the deadline, the bounded read and the one retry with the two codes
   that license it; `search_machine.go` owns search's classification and `result.merged`, which is
   the router's merged view mapped field for field and never a merge of this client's
@@ -607,10 +613,8 @@ read about the behaviour, the line ends with a pointer to that section of `docs/
   `fetch --stdin` and the MCP search and fetch tools, one decoder and one schema for both;
   `-rollout-question`, `-rollout-group` and `-rollout-id` on search's command line): held to the
   router's shape before anything is sent and refused as `rollout_invalid`, never dropped and never
-  sent changed, and left in by both retries; a rollout flag after the query words, bare or with
-  `=value`, is refused rather than searched for, unless it follows a `--` that ended the flags,
-  walked as the flag parser walks them (`rolloutFlagAmongWords`, `parsedPastDelimiter`), or one
-  among the query words (`rollout_test.go`, and `rollout_fetch_test.go` for a read);
+  sent changed, and left in by both retries; a rollout flag after the query words is refused by
+  `search.go`'s rule, above (`rollout_test.go`, and `rollout_fetch_test.go` for a read);
   `machine.go` owns the header, the action set
   and the exit/status correspondence; `report_json.go` owns `status`/`doctor`/`connect` JSON.
   `search_protocol_test.go` and `report_json_test.go` guard them.
