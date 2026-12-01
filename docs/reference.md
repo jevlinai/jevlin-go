@@ -187,6 +187,15 @@ in its output and `-format json` on stderr, beside the router's bytes. A 429 tha
 `Retry-After` says how long to wait. `--rollout-question`, `--rollout-group` and `--rollout-id`
 give it a [rollout tag](#rollout-tags).
 
+The flags go before the query words. The flag parser stops at the first word, so a flag that
+changes what is sent, `-tier`, `-view`, `--fresh`, `--as-of` or a rollout flag, written after
+them, with one dash or two and as `--as-of 2026-03-01T12:00:00Z` or
+`--as-of=2026-03-01T12:00:00Z`, would be searched for and the search sent without it: a live
+search for a dated one, with nothing to say so. It is refused, exit 2, and nothing is sent.
+After `--`, which ends the flags, every word is query text: `jevlin search -- --as-of syntax`
+searches for those two words, as does a `--` among the query words for the words after it.
+`-config`, `-format` and `-timeout` after the query words are searched for as words.
+
 Where the shell is PowerShell, a skill pipes a here-string into the call:
 
 ```powershell
@@ -258,8 +267,10 @@ them on.
 Two refusals are this client's, before anything is sent: an `as_of` that is not a non-blank
 string or is named more than once (`as_of_invalid`) and one beside `recency`
 (`as_of_with_recency`), each exit 2,
-`usage_error`, `fix_input`. Everything else the router judges, and its code and `error.message`
-are passed on under the class of its HTTP status:
+`usage_error`, `fix_input`. On the command line `--as-of` goes before the query words; after
+them it is refused, exit 2, rather than searched for as words in a live search
+([the human form](#the-human-form-and-powershell)). Everything else the router judges, and its
+code and `error.message` are passed on under the class of its HTTP status:
 
 | router answer | exit | `action` | `retryable` |
 |---|---|---|---|
@@ -316,12 +327,12 @@ message names the id and what is wrong with it.
 On the command line the two required flags go together, with `--rollout-group` optional beside
 them: a missing one, an empty value, a value of another shape or a flag given twice is exit 2
 with a message naming the flag, and any of the three beside `--stdin`, whose request carries
-`rollout` itself, is `invalid_flags`. The flags go before the query words: the flag parser stops
-at the first word, so a rollout flag after them, with one dash or two and as `--rollout-id r1` or
-`--rollout-id=r1`, would be searched for and the search sent untagged; it is refused, exit 2, and
-nothing is sent. After `--`, which ends the flags, every word is query text:
-`jevlin search -- --rollout-id syntax` searches for those two words, as does a `--` among the
-query words for the words after it.
+`rollout` itself, is `invalid_flags`. The flags go before the query words, as `--as-of` and the
+other flags that change what is sent do ([the human form](#the-human-form-and-powershell)): a
+rollout flag after them, with one dash or two and as `--rollout-id r1` or `--rollout-id=r1`,
+would be searched for and the search sent untagged; it is refused, exit 2, and nothing is sent.
+After `--`, which ends the flags, every word is query text: `jevlin search -- --rollout-id syntax`
+searches for those two words, as does a `--` among the query words for the words after it.
 
 The router refuses a tag of another shape, for every account, with 400 `rollout_invalid`, exit 3,
 `fix_input`, under its own message. A tag of this shape is never refused for an account that

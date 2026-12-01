@@ -21,10 +21,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"regexp"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -175,62 +173,6 @@ func boundedKey(key string) string {
 		return string([]rune(key)[:max]) + "…"
 	}
 	return key
-}
-
-// rolloutFlagAmongWords is the rollout flag one of the query words names,
-// with one dash or two and with or without "=value", as "-rollout-id", or
-// false when none does. The flag package stops at the first word that is not
-// a flag, so a rollout flag written after the query words is one more word to
-// search for: the search would go out untagged, with the ids in its query.
-// The words after a "--" among them are text, as "--" is itself, and are
-// never read as a flag; nor are any words after the "--" that ended the
-// flags (parsedPastDelimiter), which the caller asks first.
-func rolloutFlagAmongWords(words []string) (string, bool) {
-	for _, w := range words {
-		if w == "--" {
-			break
-		}
-		name, _, _ := strings.Cut(w, "=")
-		bare := strings.TrimPrefix(strings.TrimPrefix(name, "-"), "-")
-		if bare == name {
-			continue
-		}
-		switch bare {
-		case "rollout-question", "rollout-group", "rollout-id":
-			return "-" + bare, true
-		}
-	}
-	return "", false
-}
-
-// parsedPastDelimiter reports whether fs, having parsed args without error,
-// stopped at an explicit "--" rather than at the first word that is not a
-// flag. It walks args as flag.FlagSet.Parse does, so a "--" that is a flag's
-// value ("-tier --") is that value and not the delimiter: a flag with
-// "=value" or a boolean flag is one word, any other flag two.
-func parsedPastDelimiter(fs *flag.FlagSet, args []string) bool {
-	for i := 0; i < len(args); i++ {
-		s := args[i]
-		if len(s) < 2 || s[0] != '-' {
-			return false
-		}
-		if s == "--" {
-			return true
-		}
-		name := strings.TrimPrefix(strings.TrimPrefix(s, "-"), "-")
-		if strings.Contains(name, "=") {
-			continue
-		}
-		f := fs.Lookup(name)
-		if f == nil {
-			return false
-		}
-		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
-			continue
-		}
-		i++
-	}
-	return false
 }
 
 // rolloutTagOfFlags is the tag the command line's -rollout-question,
