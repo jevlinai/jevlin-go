@@ -176,6 +176,116 @@ func TestSearchViewFlagForwardsOnlyMerged(t *testing.T) {
 	})
 }
 
+// The flag package stops at the first word that is not a flag, so a flag
+// written after the query words is one more word to search for. For a flag
+// that changes what the router is sent, the search would go out without it
+// and nothing would say so: "jevlin search what changed -as-of 2026-11-05"
+// would search those five words live, with no cutoff. -as-of, -fresh, -tier
+// and -view there are refused, as the rollout flags are
+// (TestARolloutFlagAfterTheQueryWordsIsRefused): with one dash or two, with
+// or without "=value", after other flags or after the same flag given in its
+// place, exit 2 and nothing sent. After the "--" that ended the flags, and
+// after a "--" among the query words, every word is searched as written.
+func TestAFlagThatChangesTheRequestIsRefusedAfterTheQueryWords(t *testing.T) {
+	env := map[string]string{"JEVLIN_API_KEY": "sr-fictional", "JEVLIN_TRACE": "off"}
+	late := []struct {
+		flag  string
+		words []string
+	}{
+		{"-as-of", []string{"-as-of", "2026-11-05"}},
+		{"-as-of", []string{"--as-of", "2026-11-05T00:00:00Z"}},
+		{"-as-of", []string{"-as-of=2026-11-05T00:00:00Z"}},
+		{"-as-of", []string{"--as-of=2026-11-05T00:00:00Z"}},
+		{"-as-of", []string{"--as-of="}},
+		{"-fresh", []string{"-fresh"}},
+		{"-fresh", []string{"--fresh"}},
+		{"-fresh", []string{"-fresh=true"}},
+		{"-fresh", []string{"--fresh=false"}},
+		{"-tier", []string{"-tier", "max"}},
+		{"-tier", []string{"--tier", "max"}},
+		{"-tier", []string{"-tier=max"}},
+		{"-tier", []string{"--tier=max"}},
+		{"-view", []string{"-view", "merged"}},
+		{"-view", []string{"--view", "merged"}},
+		{"-view", []string{"-view=merged"}},
+		{"-view", []string{"--view=merged"}},
+	}
+	for _, tc := range late {
+		for _, before := range [][]string{
+			nil,
+			{"-format", "model", "-fresh"},
+			{"-as-of", "2026-03-01T12:00:00Z", "-tier", "fast", "-view", "full"},
+		} {
+			args := append(append(append([]string{}, before...), "what", "changed"), tc.words...)
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+				code, _, errOut := runSearch(t, fixedSearchOps(root), env, append([]string{"-config", cfg}, args...)...)
+				if code != exitUsage || !strings.Contains(errOut, tc.flag+" after the query words") ||
+					!strings.Contains(errOut, "put the flags before the query") {
+					t.Errorf("exit %d, stderr %q; want exit 2 naming %s and saying flags go before the query", code, errOut, tc.flag)
+				}
+				if !strings.Contains(errOut, "put -- before the words to search for them as text") {
+					t.Errorf("stderr %q does not name -- as the way to search for the word", errOut)
+				}
+				if fr.requests() != 0 {
+					_, body := fr.last(t)
+					t.Errorf("%d requests reached the router: %s", fr.requests(), body)
+				}
+			})
+		}
+	}
+	// After the "--" that ended the flags every word is query text, in every
+	// form, a boolean flag before the "--" included: searched as written,
+	// and a word naming -as-of makes no dated search.
+	for _, tc := range late {
+		word := strings.Join(tc.words, " ")
+		for _, before := range [][]string{{"--"}, {"-fresh", "--"}, {"-tier", "fast", "--"}} {
+			t.Run(strings.Join(before, " ")+" "+word, func(t *testing.T) {
+				fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+				code, _, errOut := runSearch(t, fixedSearchOps(root), env,
+					append(append(append([]string{"-config", cfg}, before...), tc.words...), "semantics")...)
+				if code != exitOK || fr.requests() != 1 {
+					t.Fatalf("exit %d, %d requests: %s", code, fr.requests(), errOut)
+				}
+				_, body := fr.last(t)
+				if !strings.Contains(string(body), `"query":"`+word+` semantics"`) {
+					t.Errorf("body %s does not search the words as written", body)
+				}
+				if strings.Contains(string(body), `"as_of"`) {
+					t.Errorf("body %s is a dated search", body)
+				}
+			})
+		}
+	}
+	t.Run("a -- among the query words", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+		code, _, errOut := runSearch(t, fixedSearchOps(root), env,
+			"-config", cfg, "what", "changed", "--", "-as-of", "2026-11-05", "-fresh", "-tier=max")
+		if code != exitOK || fr.requests() != 1 {
+			t.Fatalf("exit %d, %d requests: %s", code, fr.requests(), errOut)
+		}
+		if _, body := fr.last(t); !strings.Contains(string(body), `"query":"what changed -- -as-of 2026-11-05 -fresh -tier=max"`) {
+			t.Errorf("body %s does not search the words as written", body)
+		}
+	})
+	t.Run("a word that names no flag", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+		code, _, errOut := runSearch(t, fixedSearchOps(root), env, "-config", cfg, "what", "changed", "as-of", "fresh", "tier")
+		if code != exitOK {
+			t.Fatalf("exit %d: %s", code, errOut)
+		}
+		if _, body := fr.last(t); !strings.Contains(string(body), `"query":"what changed as-of fresh tier"`) {
+			t.Errorf("body %s does not search the words as written", body)
+		}
+	})
+	t.Run("jevlin help search says so", func(t *testing.T) {
+		h := strings.Join(strings.Fields(helpOf(t, "search")), " ")
+		if want := "-tier, -view, -fresh, -as-of or a -rollout flag after them"; !strings.Contains(h, want) {
+			t.Errorf("jevlin help search does not say %q", want)
+		}
+	})
+}
+
 func TestSearchPostsToTheRouterPrintsVerbatimAndKeepsNoRecord(t *testing.T) {
 	fr, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Request-Id", "01a03e86-fictional")

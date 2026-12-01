@@ -194,6 +194,12 @@ flags:
   --stdin             read one JSON request on stdin; -format, -view,
                       -fresh, -as-of and the -rollout flags do not apply
 
+  The flags go before the query words. -tier, -view, -fresh, -as-of or a
+  -rollout flag after them, as -as-of 2026-03-01T12:00:00Z or
+  -as-of=2026-03-01T12:00:00Z, would be searched for and the search sent
+  without it, so it is refused, exit 2, and nothing is sent. After --, every
+  word is searched as text.
+
 the --stdin request:
   query (required), and optionally objective, search_queries, tier, recency,
   domain_filter, max_results, providers, view ("merged" or "full"),
@@ -222,9 +228,7 @@ rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   nothing about the results. A tag of any other shape is refused here before
   anything is sent, never dropped (rollout_invalid, fix_input); the router
   refuses one with the same code. The -rollout flags go before the query
-  words; one after them, as -rollout-id r3 or -rollout-id=r3, is refused.
-  After --, every word is searched as text. A read takes the same tag
-  (jevlin help fetch).
+  words, as above. A read takes the same tag (jevlin help fetch).
 
 exit status:
   0  the router answered with a valid search response
