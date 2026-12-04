@@ -30,7 +30,9 @@ claude plugin marketplace add jevlinai/jevlin-go           # Claude Code, older:
 codex plugin marketplace add jevlinai/jevlin-go            # Codex CLI: then /plugins
 ```
 
-Cursor: from its Marketplace once jevlin is listed there; from this repository until then.
+Cursor: from its Marketplace once jevlin is listed there. Until then, under **Customize →
+Plugins**, add this repository; `plugin/` carries a `.cursor-plugin` manifest beside the
+portable one.
 
 ### Installing without npm
 

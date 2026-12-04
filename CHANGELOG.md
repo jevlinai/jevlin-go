@@ -12,6 +12,9 @@ rewritten to match newer behaviour; the newer entry says what changed.
 
 ## Unreleased
 
+- **Cursor plugin manifest.** `plugin/.cursor-plugin/plugin.json` sits beside the Claude and
+  portable manifests, so Cursor installs the setup skill from this repository and, once listed,
+  from its Marketplace. Preflight holds it to the release's version with the other three.
 - **Rollout tags.** A search can carry the rollout of a training or evaluation run it belongs to:
   `"rollout": {"question_id": "...", "group_id": "...", "rollout_id": "..."}` in a
   `search --stdin` request or the MCP `search` tool, or at a terminal
