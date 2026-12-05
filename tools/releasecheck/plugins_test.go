@@ -31,3 +31,25 @@ func TestCheckPluginManifestVersionRefusesAStaleOne(t *testing.T) {
 		t.Fatalf("a stale marketplace entry was accepted, or the refusal does not say which: %v", err)
 	}
 }
+
+// The marketplace lists the hosted plugin from another repository, which
+// versions itself. It must not be held to this release's tag, and a local
+// entry beside it still must.
+func TestRemoteMarketplaceEntryIsNotHeldToTheTag(t *testing.T) {
+	remote := `{"source":"git-subdir","url":"https://github.com/example/other.git","path":"p"}`
+	manifest := `{"plugins":[{"name":"jevlin","source":"./plugin","version":"0.4.4"},` +
+		`{"name":"other","source":` + remote + `,"version":"0.1.0"}]}`
+	v := ReleaseVersion{Major: 0, Minor: 4, Patch: 4}
+	if err := CheckPluginManifestVersion("marketplace.json", []byte(manifest), v); err != nil {
+		t.Fatalf("a remote entry at its own version was refused: %v", err)
+	}
+	stale := `{"plugins":[{"name":"jevlin","source":"./plugin","version":"0.4.3"},` +
+		`{"name":"other","source":` + remote + `,"version":"0.1.0"}]}`
+	if err := CheckPluginManifestVersion("marketplace.json", []byte(stale), v); err == nil {
+		t.Fatal("a stale local entry was accepted beside a remote one")
+	}
+	local := `{"plugins":[{"name":"x","source":{"source":"local","path":"./plugin"},"version":"0.4.3"}]}`
+	if err := CheckPluginManifestVersion("marketplace.json", []byte(local), v); err == nil {
+		t.Fatal("a local object source was treated as remote")
+	}
+}
