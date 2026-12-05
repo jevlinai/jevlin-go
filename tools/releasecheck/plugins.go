@@ -14,6 +14,7 @@ var pluginManifests = []string{
 	"plugin/.claude-plugin/plugin.json",
 	".claude-plugin/marketplace.json",
 	"plugin/plugin.json",
+	"plugin/.cursor-plugin/plugin.json",
 }
 
 // PluginManifestVersions reads every "version" a manifest declares: the

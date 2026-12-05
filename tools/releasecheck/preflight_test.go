@@ -44,6 +44,7 @@ func newReleaseRepo(t *testing.T, version string) *releaseRepo {
 	write(t, dir, "plugin/.claude-plugin/plugin.json", `{"name":"jevlin","version":"`+version+`"}`+"\n")
 	write(t, dir, ".claude-plugin/marketplace.json", `{"name":"jevlin","plugins":[{"name":"jevlin","source":"./plugin","version":"`+version+`"}]}`+"\n")
 	write(t, dir, "plugin/plugin.json", `{"name":"jevlin","version":"`+version+`"}`+"\n")
+	write(t, dir, "plugin/.cursor-plugin/plugin.json", `{"name":"jevlin","version":"`+version+`"}`+"\n")
 	write(t, dir, "CHANGELOG.md", "# Changelog\n\n## v"+version+" — 2026-09-20\n\n- something a participant should know\n")
 	commit(t, dir, "release "+version)
 	return &releaseRepo{t: t, dir: dir}
