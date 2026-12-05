@@ -1,6 +1,6 @@
 {
   "name": "jevlin",
-  "description": "Jevlin, supersearch for coding agents: one web search that asks several search engines at once and returns a single merged list, with every result naming the engines that found it. Plans and prices are at jevlin.ai.",
+  "description": "Jevlin, supersearch for coding agents: one web search that asks several search engines at once and returns a single merged list, with every result naming the engines that found it. Two plugins: jevlin sets up the local CLI and its hooks, and jevlin-supersearch connects the hosted server with nothing to install. Plans and prices are at jevlin.ai.",
   "owner": {
     "name": "Jevlin",
     "url": "https://jevlin.ai"
@@ -11,6 +11,17 @@
       "source": "./plugin",
       "description": "Sets up Jevlin, supersearch for coding agents: one web search that asks several search engines at once and returns a single merged list, with every result naming the engines that found it. Plans and prices are at jevlin.ai. Installs the jevlin client and runs its setup, which writes this agent's own jevlin skill and hooks.",
       "version": "0.9.0"
+    },
+    {
+      "name": "jevlin-supersearch",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/jevlinai/supersearch-plugin.git",
+        "path": "plugins/jevlin-supersearch"
+      },
+      "description": "SuperSearch for coding agents: one web search that asks several search engines at once and returns a single merged list, with every result naming the engines that found it, plus fetch for page text. Hosted MCP server; nothing to install. Plans and prices are at jevlin.ai.",
+      "version": "0.1.0",
+      "category": "search"
     }
   ]
 }

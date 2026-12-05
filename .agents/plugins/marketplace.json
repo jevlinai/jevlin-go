@@ -9,6 +9,20 @@
       "interface": {
         "displayName": "Jevlin supersearch"
       }
+    },
+    {
+      "name": "jevlin-supersearch",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/jevlinai/supersearch-plugin.git",
+        "path": "./plugins/jevlin-supersearch",
+        "ref": "main"
+      },
+      "interface": {
+        "displayName": "Jevlin SuperSearch"
+      },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
     }
   ]
 }
