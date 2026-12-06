@@ -678,9 +678,7 @@ func fetchMainIn(cancelOn func() (context.Context, context.CancelFunc), now func
 	ctx, cancel := searchDeadline(cancelOn, *timeout)
 	defer cancel()
 	out := performFetch(ctx, now, strings.TrimRight(cfg.Search.RouterURL.String(), "/")+"/v1/fetch", key, req.body())
-	if out.Fault == faultRouterStatus && out.HasRouterErr {
-		out.Limits = limitHintsFor(cfg, out.HTTPStatus, out.RouterErr.Code, key, keySrc)
-	}
+	out.Limits = limitHintsFor(cfg, tierNone)
 	env, code := fetchEnvelopeOf(out)
 	emitMachine(stdout, env)
 	return code

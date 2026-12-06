@@ -578,8 +578,12 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		_ = ops.spawnConnectResume(*cfgPath) // best effort; the next search resumes it if this one could not even start
 	}
 
-	if !out.ok() && out.HasRouterErr {
-		out.Limits = limitHintsFor(cfg, out.HTTPStatus, out.RouterErr.Code, key, keySrc)
+	if !out.ok() {
+		control := tierFlag
+		if machine {
+			control = tierField
+		}
+		out.Limits = limitHintsFor(cfg, control)
 	}
 	if machine {
 		env, code := searchEnvelopeOf(out, view)

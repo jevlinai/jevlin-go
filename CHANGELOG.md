@@ -18,17 +18,21 @@ rewritten to match newer behaviour; the newer entry says what changed.
   from `[platform] url`, which a config naming none resolves to the compiled portal. `spend_ceiling`
   says it is the daily ceiling, a cap set on the account, or what running requests hold until they
   settle; `concurrency` says it is requests in flight or no room for a new idempotency key, which can
-  happen with nothing running. `search_credit_only`, `budget_exceeded`, `rate_limited`, `paused`,
-  `overloaded`, `spend_unavailable` and `ledger_unavailable` each say what clears them or how long to wait. For
-  `rate_limited`, `spend_ceiling` and `concurrency`, an agent that appears to be unclaimed is told
-  that an unclaimed agent's limit is lower and that claiming raises it (conditionally, where the code
-  has another cause), and that a person runs `jevlin connect` for the claim link. That is said only
-  when the refused request carried this installation's registered agent's own key: not one from
-  `JEVLIN_API_KEY` or `jevlin login`, and not while a registration is being published or was
-  replaced during the request. No refusal carries a claim link. A code the client does not know keeps
-  the bare `HTTP <status>` line, and a 429 carrying `Retry-After` the router's retry time, as before.
-  In the machine envelope the sentence is `error.message` with `source` `client` for these codes; no
-  field is added or removed.
+  happen with nothing running. `budget_exceeded` names the remedy the surface has: `-tier` on the
+  command line, the request's `tier` field for a machine search, and none for fetch and decide.
+  `search_credit_only`, `rate_limited`, `paused`, `overloaded`, `spend_unavailable` and
+  `ledger_unavailable` each say what clears them or how long to wait. `rate_limited`, `spend_ceiling`
+  and `concurrency` end with one conditional sentence: if this is an unclaimed agent's key, claiming
+  the agent raises these limits, and a person runs `jevlin connect` for the claim link. No refusal
+  carries a claim link, and the refusal path reads nothing but the config. A code the client does
+  not know keeps the bare `HTTP <status>` line, and a 429 carrying `Retry-After` the router's retry
+  time, as before. In the machine envelope the sentence is `error.message` with `source` `client` for
+  these codes; no field is added or removed.
+- **`jevlin connect` no longer prints an expired claim link.** A claim code past the expiry the claim
+  record keeps (or, when it keeps none, the one the platform reports for the current code) is dead
+  on the claim page, so a foreground `connect` mints a fresh link in its place, as it does for a
+  lost one, and prints nothing when it cannot; `connect -json` carries it in neither case. A link
+  with no known expiry is printed as before.
 - **Cursor plugin manifest.** `plugin/.cursor-plugin/plugin.json` sits beside the Claude and
   portable manifests, so Cursor installs the setup skill from this repository and, once listed,
   from its Marketplace. Preflight holds it to the release's version with the other three.

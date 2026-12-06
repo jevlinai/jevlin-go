@@ -480,3 +480,130 @@ func TestA429WithRetryAfterKeepsTheRetryLineForAnyCode(t *testing.T) {
 		})
 	}
 }
+
+const hintConsole = "https://console.example.test"
+
+// The sentence for each code under each thing the installation adds to it:
+// a portal or none, a Retry-After or none, and how the request chose its
+// tier. The claim sentence ends exactly the three codes an unclaimed
+// agent's tier can cause, whatever else is true.
+func TestLimitMessageNamesWhatClearsEachCode(t *testing.T) {
+	none := limitHints{}
+	portal := limitHints{PlatformURL: hintConsole}
+	words := wantLimitWords(hintConsole)
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   string
+		retry  int64 // Retry-After in ms; 0 = none sent
+		hints  limitHints
+		want   string
+	}{
+		{"out of credit, no portal keeps main's words", 402, "credits_exhausted", 0, none,
+			"the account is out of credit; retrying will not fix it. Top up at the platform console."},
+		{"out of credit, a portal", 402, "credits_exhausted", 0, portal, words["credits_exhausted"]},
+
+		{"spend cap, no portal", 402, "spend_ceiling", 0, none,
+			"the daily spend ceiling or a cap set on the account is reached, or requests still running hold what is left " +
+				"until they settle. `jevlin limits` shows the caps and spend; a cap you set can be raised in the platform " +
+				"console, and the day resets at UTC midnight." + wantClaimSentence},
+		{"spend cap, a portal", 402, "spend_ceiling", 0, portal, words["spend_ceiling"] + wantClaimSentence},
+
+		{"credit kept for search, no portal", 402, "search_credit_only", 0, none,
+			"the weekly allowance left is for search only, so fetch and decide are refused until it resets; search still " +
+				"works. `jevlin limits` shows the week's spend, and adding credit clears it sooner."},
+		{"credit kept for search, a portal", 402, "search_credit_only", 0, portal, words["search_credit_only"]},
+
+		{"budget exceeded on the command line", 402, "budget_exceeded", 0, limitHints{Tier: tierFlag}, wantBudgetByFlag},
+		{"budget exceeded in a machine search", 402, "budget_exceeded", 0, limitHints{Tier: tierField}, wantBudgetByField},
+		{"budget exceeded with no tier to choose", 402, "budget_exceeded", 0, limitHints{Tier: tierNone}, wantBudgetNoTier},
+
+		{"rate limited, Retry-After", 429, "rate_limited", 2000, none, words["rate_limited"] + wantClaimSentence},
+		{"rate limited, no Retry-After", 429, "rate_limited", 0, none,
+			"the request rate limit is reached; wait about a minute, then try again." + wantClaimSentence},
+
+		{"concurrency, Retry-After", 429, "concurrency", 1000, none, words["concurrency"] + wantClaimSentence},
+		{"concurrency, no Retry-After", 429, "concurrency", 0, none,
+			"too many requests are in flight, or the router has no room to hold a new idempotency key, which can happen " +
+				"with nothing running; wait a second, then try again." + wantClaimSentence},
+
+		{"paused, no Retry-After", 503, "paused", 0, none, words["paused"]},
+		{"paused, Retry-After", 503, "paused", 30000, none,
+			"the platform is paused, which nothing on this machine can change; retry after 30 seconds."},
+		{"overloaded, Retry-After", 503, "overloaded", 1000, none, words["overloaded"]},
+		{"overloaded, no Retry-After", 503, "overloaded", 0, none,
+			"the router is at its limit of requests in flight; try again in a few seconds."},
+		{"spend unavailable", 503, "spend_unavailable", 0, none, words["spend_unavailable"]},
+		{"ledger unavailable, Retry-After", 503, "ledger_unavailable", 1000, none, words["ledger_unavailable"]},
+		{"ledger unavailable, no Retry-After", 503, "ledger_unavailable", 0, none,
+			"the router could not record the charge, so it sent no answer and charged nothing; try again in a second."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := limitMessage(tc.status, tc.code, tc.retry, tc.retry > 0, tc.hints)
+			if !ok || got != tc.want {
+				t.Errorf("limitMessage = %q, %v\nwant %q", got, ok, tc.want)
+			}
+		})
+	}
+
+	// The claim sentence: on exactly the three codes, under every tier
+	// control and portal, and on no other mapped code.
+	for _, r := range limitRefusalCases {
+		for _, h := range []limitHints{none, portal, {Tier: tierFlag}, {Tier: tierField}} {
+			got, _ := limitMessage(r.status, r.code, 0, false, h)
+			if has := strings.HasSuffix(got, wantClaimSentence); has != wantClaimable[r.code] || strings.Count(got, "jevlin connect") > 1 {
+				t.Errorf("%s under %+v: %q; the claim sentence belongs on it: %v", r.code, h, got, wantClaimable[r.code])
+			}
+		}
+	}
+
+	// Anything else keeps what the caller said before: an unknown code, no
+	// code, a documented code with its own wording elsewhere, and a known
+	// code on a status the router does not give it.
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   string
+	}{
+		{"unknown 402", 402, "mystery_402"},
+		{"unknown 429", 429, "mystery_429"},
+		{"unknown 503", 503, "mystery_503"},
+		{"no code", 402, ""},
+		{"a dated read's own 429", 429, "as_of_rate_limited"},
+		{"known code on the wrong status", 429, "credits_exhausted"},
+		{"known code on the wrong status, 503", 503, "rate_limited"},
+		{"the message is not the code", 402, "the account is out of credit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, ok := limitMessage(tc.status, tc.code, 2000, true, portal); ok {
+				t.Errorf("limitMessage guessed %q for %d %q", got, tc.status, tc.code)
+			}
+		})
+	}
+}
+
+// A portal's address is said whole or not at all. Every message fits the
+// envelope's bound under the compiled portal, so an agent reads exactly
+// what the terminal says; a portal long enough to be cut is not named, and
+// the console is.
+func TestALimitMessageNamesThePortalWholeOrNotAtAll(t *testing.T) {
+	for _, r := range limitRefusalCases {
+		for _, tier := range []tierControl{tierNone, tierFlag, tierField} {
+			for _, hasRetry := range []bool{false, true} {
+				h := limitHints{PlatformURL: config.DefaultPlatformBaseURL, Tier: tier}
+				msg, ok := limitMessage(r.status, r.code, 1000, hasRetry, h)
+				if !ok || boundMessage(msg) != msg {
+					t.Errorf("%s (tier %v, Retry-After %v): %q does not reach an envelope whole", r.code, tier, hasRetry, msg)
+				}
+			}
+		}
+	}
+	long := hintConsole + "/" + strings.Repeat("a", machineMessageCap)
+	for _, code := range []string{"credits_exhausted", "spend_ceiling", "search_credit_only"} {
+		got, ok := limitMessage(402, code, 0, false, limitHints{PlatformURL: long})
+		want, _ := limitMessage(402, code, 0, false, limitHints{})
+		if !ok || got != want || strings.Contains(got, hintConsole) {
+			t.Errorf("%s under a portal too long to bound:\n  %q\nwant\n  %q", code, got, want)
+		}
+	}
+}
