@@ -125,24 +125,34 @@ func limitSentence(code string, retryAfterMS int64, hasRetryAfter bool, portal s
 			return "the account is out of credit; retrying will not fix it. Top up at the platform console."
 		}
 		return "the account is out of credit; retrying will not fix it. Top up at " + portal +
-			"; requests resume within a minute of payment."
+			"; requests typically resume within about a minute of payment."
 	case "spend_ceiling":
+		// The refusal does not say which cap was reached (the daily ceiling,
+		// a daily, weekly or monthly cap set on the account, or the room
+		// running requests hold), and finding out would be a call, so every
+		// reset is named and the one reached is left to `jevlin limits`.
 		return "the daily spend ceiling or a cap set on the account is reached, or requests still running hold what is " +
-			"left until they settle. `jevlin limits` shows the caps and spend; a cap you set can be raised " + at +
-			", and the day resets at UTC midnight."
+			"left until they settle. `jevlin limits` shows the caps. The one reached resets at the start of the next UTC " +
+			"day, week (Monday) or month (the 1st), and a cap you set can be raised " + at + "."
 	case "search_credit_only":
-		credit := "adding credit"
+		// `jevlin limits` shows the caps and today's spend, not the week's
+		// allowance, which is the console's to show.
+		console := "The platform console shows"
 		if portal != "" {
-			credit += " at " + portal
+			console = "The console at " + portal + " shows"
 		}
 		return "the weekly allowance left is for search only, so fetch and decide are refused until it resets; search " +
-			"still works. `jevlin limits` shows the week's spend, and " + credit + " clears it sooner."
+			"still works. " + console + " the week's allowance and when it resets, and adding credit there clears this sooner."
 	case "budget_exceeded":
 		switch tier {
 		case tierFlag:
-			return "no provider set fits this tier's per-query ceiling; retry with a cheaper -tier, not as-is."
+			return "no provider set fits this tier's per-query ceiling; retry with a cheaper -tier if one is available, not as-is."
 		case tierField:
-			return "no provider set fits this tier's per-query ceiling; retry with a cheaper `tier` in the request, not as-is."
+			// The caller is told to leave tier out (the MCP schema, the
+			// skill), so the tier is the person's to change.
+			return "no provider set fits this tier's per-query ceiling; retrying as-is will not help. If the request " +
+				"named `providers`, name fewer; a cheaper tier, if one is available, is the person's to choose with " +
+				"`jevlin agents tier`."
 		}
 		return "no provider set fits the per-query ceiling, so sending the same request again will not help."
 	case "rate_limited":
