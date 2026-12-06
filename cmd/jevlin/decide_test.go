@@ -439,7 +439,7 @@ func TestEachDecideFailureMapsToItsAction(t *testing.T) {
 		{"bare 502", 502, ``, exitServerErr, "router_error", true, actionRetry, ""},
 		{"key refused", 401, `{"code":"unauthorized","error":"bad key"}`, exitClientErr, "unauthorized", false, actionLogin, "bad key"},
 		{"credits exhausted", 402, `{"code":"credits_exhausted","error":"out"}`, exitClientErr, "credits_exhausted", false, actionReport, "out of credit"},
-		{"spend ceiling", 402, `{"code":"spend_ceiling","error":"daily"}`, exitClientErr, "spend_ceiling", false, actionReport, "spend cap is reached"},
+		{"spend ceiling", 402, `{"code":"spend_ceiling","error":"daily"}`, exitClientErr, "spend_ceiling", false, actionReport, "daily spend ceiling or a cap set on the account is reached"},
 		{"credit kept for search", 402, `{"code":"search_credit_only","error":"the rest is for search"}`, exitClientErr, "search_credit_only", false, actionReport, "for search only"},
 		{"rate limited", 429, `{"code":"rate_limited","error":"slow down"}`, exitClientErr, "rate_limited", true, actionRetry, "rate limit is reached"},
 		{"2xx without answers", 200, `{"request_id":"r"}`, exitServerErr, string(faultInvalidResponse), false, actionReport, "no answers"},
