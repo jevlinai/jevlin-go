@@ -7,6 +7,7 @@ package main
 // any registration, claim or journal file. All identifiers are synthetic.
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -29,12 +30,13 @@ import (
 func wantLimitWords(portal string) map[string]string {
 	return map[string]string{
 		"credits_exhausted": "the account is out of credit; retrying will not fix it. Top up at " + portal +
-			"; requests resume within a minute of payment.",
+			"; requests typically resume within about a minute of payment.",
 		"spend_ceiling": "the daily spend ceiling or a cap set on the account is reached, or requests still running hold " +
-			"what is left until they settle. `jevlin limits` shows the caps and spend; a cap you set can be raised at " +
-			portal + ", and the day resets at UTC midnight.",
+			"what is left until they settle. `jevlin limits` shows the caps. The one reached resets at the start of the " +
+			"next UTC day, week (Monday) or month (the 1st), and a cap you set can be raised at " + portal + ".",
 		"search_credit_only": "the weekly allowance left is for search only, so fetch and decide are refused until it resets; " +
-			"search still works. `jevlin limits` shows the week's spend, and adding credit at " + portal + " clears it sooner.",
+			"search still works. The console at " + portal + " shows the week's allowance and when it resets, and adding " +
+			"credit there clears this sooner.",
 		"rate_limited": "the request rate limit is reached; retry after 2 seconds.",
 		"concurrency": "too many requests are in flight, or the router has no room to hold a new idempotency key, " +
 			"which can happen with nothing running; retry after 1 second.",
@@ -47,9 +49,13 @@ func wantLimitWords(portal string) map[string]string {
 }
 
 const (
-	wantBudgetByFlag  = "no provider set fits this tier's per-query ceiling; retry with a cheaper -tier, not as-is."
-	wantBudgetByField = "no provider set fits this tier's per-query ceiling; retry with a cheaper `tier` in the request, " +
-		"not as-is."
+	wantBudgetByFlag = "no provider set fits this tier's per-query ceiling; retry with a cheaper -tier if one is " +
+		"available, not as-is."
+	// A machine search is told to leave tier out (the MCP schema, the skill),
+	// so the tier is the person's to change, never the caller's.
+	wantBudgetByField = "no provider set fits this tier's per-query ceiling; retrying as-is will not help. If the " +
+		"request named `providers`, name fewer; a cheaper tier, if one is available, is the person's to choose with " +
+		"`jevlin agents tier`."
 	wantBudgetNoTier = "no provider set fits the per-query ceiling, so sending the same request again will not help."
 )
 
@@ -408,17 +414,83 @@ func TestARefusalSaysTheSameWhateverTheRegistration(t *testing.T) {
 }
 
 // The test above shows the words do not depend on the records; this one
-// holds the file that words a refusal to reading none: it imports nothing
-// that reads the installation's records and names none of the helpers that
-// do. It says nothing about the rest of a search, whose resume gate is its
-// own. It reads the source, so a check of it edits the file on disk (an
-// -overlay build is compile-time only).
+// holds the file that words a refusal to reading none. It may import only
+// the three packages below, and every call it makes must be to a function it
+// declares, a closure it binds to a name, a function on formatterCallees or
+// one in package strings. A helper off the list is refused whatever it
+// returns, so a read whose result is thrown away fails here even though no
+// output changes. It says nothing about the rest of a search, whose resume
+// gate is its own.
 func TestLimitGuidanceReadsNoRecord(t *testing.T) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "limit_guidance.go", nil, 0)
+	src, err := os.ReadFile("limit_guidance.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if problems := formatterProblems(t, src); len(problems) != 0 {
+		t.Errorf("limit_guidance.go reaches past the message it words:\n  %s", strings.Join(problems, "\n  "))
+	}
+}
+
+// The guard above, watched failing. It reads the source, so a check of it
+// edits the source (an -overlay build is compile-time only): the edit is
+// made here to a copy in memory, on every run, so the check cannot rot.
+// Each mutation is a read whose result is discarded, the shape the output
+// tests cannot see.
+func TestTheNoReadGuardCatchesADiscardedRead(t *testing.T) {
+	src, err := os.ReadFile("limit_guidance.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const anchor = "\tif want, known := limitStatusOf[code]; !known || want != status {\n\t\treturn \"\", false\n\t}\n"
+	for _, tc := range []struct{ read, want string }{
+		{`_, _, _ = credentialFileState("credentials.json")`, "credentialFileState"},
+		{`_, _ = os.ReadFile("agent.json")`, "os.ReadFile"},
+		{`_ = claimFor`, "claimFor"},
+	} {
+		i := strings.Index(string(src), "func limitMessage(")
+		if i < 0 {
+			t.Fatal("limit_guidance.go has no limitMessage; move the mutation")
+		}
+		j := strings.Index(string(src[i:]), anchor)
+		if j < 0 {
+			t.Fatal("limitMessage no longer opens with its status check; move the mutation's anchor")
+		}
+		at := i + j + len(anchor)
+		mutated := string(src[:at]) + "\t" + tc.read + "\n" + string(src[at:])
+		if mutated == string(src) {
+			t.Fatal("the mutation did not change the source")
+		}
+		if problems := formatterProblems(t, []byte(mutated)); !strings.Contains(strings.Join(problems, "\n"), tc.want) {
+			t.Errorf("the guard let %q through: %v", tc.read, problems)
+		}
+	}
+}
+
+// formatterCallees are the functions outside limit_guidance.go it may
+// call, each a pure transformation of a string: boundMessage redacts and
+// bounds the sentence as the envelope will, and retryAfterWords spells a
+// wait.
+var formatterCallees = map[string]bool{"boundMessage": true, "retryAfterWords": true}
+
+// readerNames are this package's helpers that read the installation's
+// records, refused even when named without a call: a function value taken
+// is a read waiting to happen.
+var readerNames = map[string]bool{
+	"claimFor": true, "claimRecord": true, "saveClaim": true, "readCredentials": true, "credentialsPath": true,
+	"credentialFileState": true, "registrationJournal": true, "resolveAPIKey": true, "platformKey": true,
+	"installRoot": true, "shouldResume": true, "printableClaimURL": true,
+}
+
+// formatterProblems is every import, call and name in src that the guard
+// refuses.
+func formatterProblems(t *testing.T, src []byte) []string {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "limit_guidance.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var problems []string
 	for _, imp := range f.Imports {
 		path, err := strconv.Unquote(imp.Path.Value)
 		if err != nil {
@@ -427,20 +499,61 @@ func TestLimitGuidanceReadsNoRecord(t *testing.T) {
 		switch path {
 		case "net/http", "strings", "github.com/jevlinai/jevlin-go/pkg/config":
 		default:
-			t.Errorf("limit_guidance.go imports %s; the limit message reads no record", path)
+			problems = append(problems, "imports "+path)
 		}
 	}
-	readers := map[string]bool{
-		"claimFor": true, "claimRecord": true, "saveClaim": true, "readCredentials": true, "credentialsPath": true,
-		"registrationJournal": true, "resolveAPIKey": true, "platformKey": true, "installRoot": true,
-		"shouldResume": true, "printableClaimURL": true,
+	// The functions the file declares, and the closures it binds to a name.
+	own := map[string]bool{}
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil {
+			own[fn.Name.Name] = true
+		}
 	}
 	ast.Inspect(f, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok && readers[id.Name] {
-			t.Errorf("limit_guidance.go names %s at %s; the limit message reads no record", id.Name, fset.Position(id.Pos()))
+		if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
+			for i, rhs := range as.Rhs {
+				if _, lit := rhs.(*ast.FuncLit); lit {
+					if id, ok := as.Lhs[i].(*ast.Ident); ok {
+						own[id.Name] = true
+					}
+				}
+			}
 		}
 		return true
 	})
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			switch fun := x.Fun.(type) {
+			case *ast.Ident:
+				if !own[fun.Name] && !formatterCallees[fun.Name] {
+					problems = append(problems, fmt.Sprintf("calls %s at %s", fun.Name, fset.Position(x.Pos())))
+				}
+			case *ast.SelectorExpr:
+				if pkg, ok := fun.X.(*ast.Ident); !ok || pkg.Name != "strings" {
+					problems = append(problems, fmt.Sprintf("calls %s at %s", exprText(fun), fset.Position(x.Pos())))
+				}
+			default:
+				problems = append(problems, fmt.Sprintf("calls %s at %s", exprText(x.Fun), fset.Position(x.Pos())))
+			}
+		case *ast.Ident:
+			if readerNames[x.Name] {
+				problems = append(problems, fmt.Sprintf("names %s at %s", x.Name, fset.Position(x.Pos())))
+			}
+		}
+		return true
+	})
+	return problems
+}
+
+func exprText(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.SelectorExpr:
+		return exprText(x.X) + "." + x.Sel.Name
+	}
+	return fmt.Sprintf("%T", e)
 }
 
 // A 429 that carries Retry-After keeps the retry line whatever its code,
@@ -506,13 +619,15 @@ func TestLimitMessageNamesWhatClearsEachCode(t *testing.T) {
 
 		{"spend cap, no portal", 402, "spend_ceiling", 0, none,
 			"the daily spend ceiling or a cap set on the account is reached, or requests still running hold what is left " +
-				"until they settle. `jevlin limits` shows the caps and spend; a cap you set can be raised in the platform " +
-				"console, and the day resets at UTC midnight." + wantClaimSentence},
+				"until they settle. `jevlin limits` shows the caps. The one reached resets at the start of the next UTC " +
+				"day, week (Monday) or month (the 1st), and a cap you set can be raised in the platform console." +
+				wantClaimSentence},
 		{"spend cap, a portal", 402, "spend_ceiling", 0, portal, words["spend_ceiling"] + wantClaimSentence},
 
 		{"credit kept for search, no portal", 402, "search_credit_only", 0, none,
 			"the weekly allowance left is for search only, so fetch and decide are refused until it resets; search still " +
-				"works. `jevlin limits` shows the week's spend, and adding credit clears it sooner."},
+				"works. The platform console shows the week's allowance and when it resets, and adding credit there " +
+				"clears this sooner."},
 		{"credit kept for search, a portal", 402, "search_credit_only", 0, portal, words["search_credit_only"]},
 
 		{"budget exceeded on the command line", 402, "budget_exceeded", 0, limitHints{Tier: tierFlag}, wantBudgetByFlag},
