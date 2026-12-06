@@ -1392,6 +1392,9 @@ func searchEnvelopeOf(out searchOutcome, view string) (searchEnvelope, int) {
 	}
 	if out.HasRouterErr {
 		env.Error = routerMessage(out.RouterErr.Error)
+		if msg, ok := limitMessage(out.HTTPStatus, out.RouterErr.Code, out.RetryAfterMS, out.HasRetryAfter, out.Limits); ok {
+			env.Error = &machineError{Message: boundMessage(msg), Source: "client"}
+		}
 	}
 	if env.Error == nil {
 		env.Error = clientMessage(out.Err)
