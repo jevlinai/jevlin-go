@@ -51,7 +51,6 @@ type limitHints struct {
 
 // limitHintsFor is the config's side of a refusal. It reads nothing.
 func limitHintsFor(cfg *config.Config, tier tierControl) limitHints {
-	_, _, _ = credentialFileState(credentialsPath(cfg.Search))
 	return limitHints{PlatformURL: strings.TrimRight(strings.TrimSpace(cfg.Platform.BaseURL), "/"), Tier: tier}
 }
 
