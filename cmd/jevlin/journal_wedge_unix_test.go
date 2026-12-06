@@ -64,7 +64,7 @@ func TestAJournalPublishesOverWhateverIsAtTheAgentRecordsName(t *testing.T) {
 				Key:            "sr-journal-key",
 				ClaimURL:       platform.srv.URL + "/claim/JOURNAL-1",
 				ClaimCode:      "JOURNAL-1",
-				ClaimExpiresAt: "2099-09-16T00:00:00Z",
+				ClaimExpiresAt: "2026-09-16T00:00:00Z",
 				Status:         "unclaimed",
 			}); err != nil {
 				t.Fatal(err)

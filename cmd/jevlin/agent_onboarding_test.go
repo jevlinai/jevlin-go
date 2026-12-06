@@ -77,11 +77,6 @@ type stubPlatform struct {
 	// registerAgentID, when set, is the agent_id every register answers
 	// with, so a test can send one the client must refuse.
 	registerAgentID string
-
-	// meClaimExpiresAt, when set, is the claim_expires_at /v1/agents/me
-	// sends for an unclaimed agent: the router's answer for the current
-	// claim code's expiry.
-	meClaimExpiresAt string
 }
 
 func newStubPlatform(t *testing.T) *stubPlatform {
@@ -138,7 +133,7 @@ func newStubPlatform(t *testing.T) *stubPlatform {
 		writeStubJSON(w, http.StatusCreated, map[string]any{
 			"agent_id": agentID, "key": key,
 			"claim_url": f.srv.URL + "/claim/" + claimCode, "claim_code": claimCode,
-			"claim_expires_at": "2099-09-16T00:00:00Z",
+			"claim_expires_at": "2026-09-16T00:00:00Z",
 			"poll":             map[string]any{"interval_s": 1},
 			"tier":             "unclaimed",
 		})
@@ -199,7 +194,7 @@ func newStubPlatform(t *testing.T) *stubPlatform {
 		writeStubJSON(w, http.StatusOK, map[string]any{
 			"claim_url":        f.srv.URL + "/claim/" + fresh,
 			"claim_code":       fresh,
-			"claim_expires_at": "2099-12-31T00:00:00Z",
+			"claim_expires_at": "2026-12-31T00:00:00Z",
 		})
 	})
 	// GET /v1/agents/me (B.2): a by-key self-lookup, keyed on the bearer
@@ -222,7 +217,6 @@ func newStubPlatform(t *testing.T) *stubPlatform {
 			claimCode = f.claimCodeByAgent[id]
 		}
 		omitClaim := f.meOmitClaimFields
-		claimExpiresAt := f.meClaimExpiresAt
 		hook := f.meHook
 		f.mu.Unlock()
 		if meError {
@@ -240,9 +234,6 @@ func newStubPlatform(t *testing.T) *stubPlatform {
 		if st == "unclaimed" && !omitClaim {
 			body["claim_url"] = f.srv.URL + "/claim/" + claimCode
 			body["claim_code"] = claimCode
-		}
-		if st == "unclaimed" && claimExpiresAt != "" {
-			body["claim_expires_at"] = claimExpiresAt
 		}
 		if hook != nil {
 			hook()
@@ -331,12 +322,6 @@ func (f *stubPlatform) setClaimCodeRouteDisabled(disabled bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claimCodeDisabled = disabled
-}
-
-func (f *stubPlatform) setMeClaimExpiresAt(at string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.meClaimExpiresAt = at
 }
 
 func (f *stubPlatform) claimCodeCallCount() int {
@@ -1782,7 +1767,7 @@ func TestPendingExpiredReplacementRecoveryCompletesAcrossRestart(t *testing.T) {
 		Key:             "sr-new-key",
 		ClaimURL:        platform.srv.URL + "/claim/NEW",
 		ClaimCode:       "NEW",
-		ClaimExpiresAt:  "2099-09-16T00:00:00Z",
+		ClaimExpiresAt:  "2026-09-16T00:00:00Z",
 		Status:          "unclaimed",
 		ReplaceExpired:  true,
 		PreviousAgentID: "agent-old",
@@ -1830,7 +1815,7 @@ func TestForgedStateDirJournalCannotReplaceCredential(t *testing.T) {
 		Key:             "sr-attacker-key",
 		ClaimURL:        platform.srv.URL + "/claim/EVIL",
 		ClaimCode:       "EVIL",
-		ClaimExpiresAt:  "2099-09-16T00:00:00Z",
+		ClaimExpiresAt:  "2026-09-16T00:00:00Z",
 		Status:          "unclaimed",
 		ReplaceExpired:  true,
 		PreviousAgentID: "agent-victim",
@@ -1872,7 +1857,7 @@ func TestPendingRegistrationConflictDoesNotOverwriteOrRegister(t *testing.T) {
 		Key:            "sr-journal-key",
 		ClaimURL:       platform.srv.URL + "/claim/JOURNAL-1",
 		ClaimCode:      "JOURNAL-1",
-		ClaimExpiresAt: "2099-09-16T00:00:00Z",
+		ClaimExpiresAt: "2026-09-16T00:00:00Z",
 		Status:         "unclaimed",
 	}
 	if err := testJournal(t, cfgPath).Save(pending); err != nil {
@@ -1919,7 +1904,7 @@ func TestAJournalWinsOverAnAgentRecordNamingAnotherAgent(t *testing.T) {
 		Key:            "sr-journal-key",
 		ClaimURL:       platform.srv.URL + "/claim/JOURNAL-1",
 		ClaimCode:      "JOURNAL-1",
-		ClaimExpiresAt: "2099-09-16T00:00:00Z",
+		ClaimExpiresAt: "2026-09-16T00:00:00Z",
 		Status:         "unclaimed",
 	}); err != nil {
 		t.Fatal(err)

@@ -230,13 +230,10 @@ func connectEnvelope(cfgPath string, getenv func(string) string, exitCode int, n
 				// A run that did not finish carries no claim link: it may have
 				// withheld the link (the platform could not say whose the
 				// stored key is), and the envelope must not show what the run
-				// said it would not. Nor does one whose code has expired,
-				// which the run did not print either.
+				// said it would not.
 				if exitCode == exitOK {
 					claim, _ := claimFor(cfg.Search, reg.AgentID, nil)
-					if !claimCodeExpired(claim, reg, time.Now()) {
-						report.ClaimURL, report.ClaimCode = printableClaimArtifacts(claim, cfg.Platform.BaseURL)
-					}
+					report.ClaimURL, report.ClaimCode = printableClaimArtifacts(claim, cfg.Platform.BaseURL)
 				}
 				report.ClaimExpiresAt = reg.ClaimExpiresAt
 			}

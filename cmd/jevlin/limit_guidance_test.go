@@ -3,8 +3,8 @@ package main
 // A refusal for a limit says what happened and what clears it, once, for
 // every surface that reports it. The three codes an unclaimed agent's tier
 // can cause end with one conditional sentence about claiming, the same
-// whoever's key the request carried: the refusal path reads no
-// registration, claim or journal file. All identifiers are synthetic.
+// whoever's key the request carried: the message is worded without reading
+// any registration, claim or journal file. All identifiers are synthetic.
 
 import (
 	"go/ast"
@@ -348,12 +348,12 @@ func TestTheTopUpLineNamesThePortalTheConfigResolves(t *testing.T) {
 	}
 }
 
-// The claim sentence is conditional because a refusal does not know whose
-// key it carried, and does not try to find out: it reads no registration,
-// claim or journal file. So every surface says the same with none of them,
-// with an unclaimed or a claimed registration, with the stored key of an
-// unclaimed registration, with a registration being published, and with
-// each of those files unreadable.
+// The claim sentence is conditional because the message does not know
+// whose key the request carried, and does not try to find out. So every
+// surface says the same with no registration, with an unclaimed or a
+// claimed one, with the stored key of an unclaimed one, with a registration
+// being published, and with each of those files unreadable: the words
+// depend on none of them.
 func TestARefusalSaysTheSameWhateverTheRegistration(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -410,7 +410,8 @@ func TestARefusalSaysTheSameWhateverTheRegistration(t *testing.T) {
 // The test above shows the words do not depend on the records; this one
 // holds the file that words a refusal to reading none: it imports nothing
 // that reads the installation's records and names none of the helpers that
-// do. It reads the source, so a check of it edits the file on disk (an
+// do. It says nothing about the rest of a search, whose resume gate is its
+// own. It reads the source, so a check of it edits the file on disk (an
 // -overlay build is compile-time only).
 func TestLimitGuidanceReadsNoRecord(t *testing.T) {
 	fset := token.NewFileSet()
@@ -426,7 +427,7 @@ func TestLimitGuidanceReadsNoRecord(t *testing.T) {
 		switch path {
 		case "net/http", "strings", "github.com/jevlinai/jevlin-go/pkg/config":
 		default:
-			t.Errorf("limit_guidance.go imports %s; a refusal reads no record", path)
+			t.Errorf("limit_guidance.go imports %s; the limit message reads no record", path)
 		}
 	}
 	readers := map[string]bool{
@@ -436,7 +437,7 @@ func TestLimitGuidanceReadsNoRecord(t *testing.T) {
 	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok && readers[id.Name] {
-			t.Errorf("limit_guidance.go names %s at %s; a refusal reads no record", id.Name, fset.Position(id.Pos()))
+			t.Errorf("limit_guidance.go names %s at %s; the limit message reads no record", id.Name, fset.Position(id.Pos()))
 		}
 		return true
 	})

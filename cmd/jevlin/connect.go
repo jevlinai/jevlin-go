@@ -108,31 +108,6 @@ func printableClaimURL(raw, baseURL string, stderr io.Writer) string {
 	return raw
 }
 
-// claimCodeExpired reports whether a stored claim code's expiry has passed.
-// The code is dead on the claim page after it (the router's claim preview
-// and claim both refuse it), while the agent can stay unclaimed: a code
-// minted by remintClaimLink lives an hour, the agent's key far longer. The
-// expiry is the claim record's, as the platform issued it with the code;
-// a record that keeps none falls back to the registration's, which is the
-// platform's answer for the current code (a foreground connect refreshes it
-// from GET /v1/agents/me before it prints). With neither, or one that does
-// not read as a time, nothing is known, and the link is not treated as
-// expired: the platform's word, never a guess.
-func claimCodeExpired(claim auth.ClaimBootstrap, reg auth.AgentRegistration, now time.Time) bool {
-	at := claim.ClaimExpiresAt
-	if at == "" {
-		at = reg.ClaimExpiresAt
-	}
-	if at == "" {
-		return false
-	}
-	expires, err := time.Parse(time.RFC3339, at)
-	if err != nil {
-		return false
-	}
-	return !now.Before(expires)
-}
-
 // remintClaimLink asks the platform for a fresh claim link for a still-
 // unclaimed registration whose link is gone (B.1/B.3), persists it, and
 // reports whether reg now carries one it is safe to print. The platform's
@@ -1120,15 +1095,9 @@ func connectRun(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv
 		// this foreground run a fresh link.
 		// A stored link that fails invariant 12 (agent.json is sandbox-
 		// writable) is handled exactly like a missing one: re-minted, which
-		// also overwrites the bad copy on disk, or not printed at all. So is
-		// one whose code has expired (claimCodeExpired): printing it again
-		// sends a person to a claim page that refuses it.
+		// also overwrites the bad copy on disk, or not printed at all.
 		claim, _ := claimFor(cfg.Search, reg.AgentID, stderr)
 		claimURL, claimCode := printableClaimURL(claim.ClaimURL, cfg.Platform.BaseURL, stderr), claim.ClaimCode
-		if claimURL != "" && claimCodeExpired(claim, reg, time.Now()) {
-			fmt.Fprintln(stderr, "jevlin: the claim link on file has expired; asking the platform for a fresh one")
-			claimURL, claimCode = "", ""
-		}
 		if claimURL == "" {
 			if fresh, ok := remintClaimLink(ctx, client, store, cfg.Search, &reg, key, stderr); ok {
 				claimURL, claimCode = fresh.ClaimURL, fresh.ClaimCode
@@ -1174,8 +1143,7 @@ func connectRun(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv
 			// so this local reg is already current — a registration
 			// recovered without a claim link stays durable through the
 			// timeout narration too, not just the initial print.
-			if claim, _ := claimFor(cfg.Search, reg.AgentID, nil); reg.Status == "unclaimed" &&
-				(printableClaimURL(claim.ClaimURL, cfg.Platform.BaseURL, nil) == "" || claimCodeExpired(claim, reg, time.Now())) {
+			if claim, _ := claimFor(cfg.Search, reg.AgentID, nil); reg.Status == "unclaimed" && printableClaimURL(claim.ClaimURL, cfg.Platform.BaseURL, nil) == "" {
 				fmt.Fprintln(stdout, "\n"+unclaimedNoLinkMessage)
 			} else {
 				fmt.Fprintln(stdout, "\n"+claimTimeoutMessage)

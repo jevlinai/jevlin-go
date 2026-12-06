@@ -16,13 +16,13 @@ package main
 // configured [platform] url, which a config naming none resolves to the
 // compiled portal.
 //
-// A refusal reads nothing but the config: no registration, claim record or
-// journal. The router gives an unclaimed agent's limits the same codes a
-// claimed account gets, and which agent a key belongs to is the platform's
-// to say, so the three codes an unclaimed agent's tier can cause end with
-// one conditional sentence instead of a local guess, and no refusal carries
-// a claim link. `jevlin connect`, which asks the platform first, is where a
-// person gets one.
+// The message is worded from the router's answer and the config alone: it
+// reads no registration, claim record or journal. The router gives an
+// unclaimed agent's limits the same codes a claimed account gets, and which
+// agent a key belongs to is the platform's to say, so the three codes an
+// unclaimed agent's tier can cause end with one conditional sentence
+// instead of a local guess, and no refusal carries a claim link. `jevlin
+// connect`, which asks the platform first, is where a person gets one.
 
 import (
 	"net/http"
