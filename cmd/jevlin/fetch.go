@@ -422,6 +422,8 @@ type fetchOutcome struct {
 	HasRetryAfter bool
 	RequestID     string
 	Response      routerFetchResponse
+	// Limits: as searchOutcome's.
+	Limits limitHints
 }
 
 // performFetch sends one POST under ctx's deadline. Never retried: a fetch
@@ -535,6 +537,9 @@ func fetchEnvelopeOf(out fetchOutcome) (fetchEnvelope, int) {
 	}
 	if out.HasRouterErr {
 		env.Error = routerMessage(out.RouterErr.Error)
+		if msg, ok := limitMessage(out.HTTPStatus, out.RouterErr.Code, out.RetryAfterMS, out.HasRetryAfter, out.Limits); ok {
+			env.Error = &machineError{Message: boundMessage(msg), Source: "client"}
+		}
 	}
 	if env.Error == nil {
 		switch c.Code {
@@ -673,6 +678,9 @@ func fetchMainIn(cancelOn func() (context.Context, context.CancelFunc), now func
 	ctx, cancel := searchDeadline(cancelOn, *timeout)
 	defer cancel()
 	out := performFetch(ctx, now, strings.TrimRight(cfg.Search.RouterURL.String(), "/")+"/v1/fetch", key, req.body())
+	if out.Fault == faultRouterStatus {
+		out.Limits = limitHintsFor(cfg, out.HTTPStatus)
+	}
 	env, code := fetchEnvelopeOf(out)
 	emitMachine(stdout, env)
 	return code

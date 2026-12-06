@@ -20,7 +20,7 @@ import (
 func claimBlock(claimURL, claimCode, baseURL string) string {
 	var b strings.Builder
 	b.WriteString("This agent is registered. Free search works now, within an unclaimed agent's limits:\n")
-	b.WriteString("the fast tier only, with a daily cap. Claiming it lifts the limits and opens the other tiers.\n")
+	b.WriteString("the fast tier only, with a daily cap. " + claimLiftsLimits + " and opens the other tiers.\n")
 	b.WriteString("To claim it:\n")
 	b.WriteString("  1. Open this link in a browser:  " + claimURL + "\n")
 	b.WriteString("  2. Sign in, or create an account; you come back to this page.\n")
@@ -30,6 +30,21 @@ func claimBlock(claimURL, claimCode, baseURL string) string {
 	}
 	b.WriteString("The link is valid for a week; `jevlin connect` prints a fresh one after that.")
 	return b.String()
+}
+
+// claimLiftsLimits is the words that say what a claim does about an unclaimed
+// agent's limits, said once for the claim block and for a refusal at a limit.
+const claimLiftsLimits = "Claiming it lifts the limits"
+
+// claimLimitLine is what a refusal at a limit says to an agent that is
+// still unclaimed: claiming is what clears it, and where the link is. With
+// no link on file the one command that mints a fresh one is named, as the
+// claim block's closing line does.
+func claimLimitLine(claimURL string) string {
+	if claimURL == "" {
+		return "This agent is unclaimed. " + claimLiftsLimits + ": run `jevlin connect` for a claim link."
+	}
+	return "This agent is unclaimed. " + claimLiftsLimits + ": open " + claimURL + " in a browser."
 }
 
 // claimOrigin is scheme://host of the configured [platform] url.

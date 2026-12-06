@@ -12,6 +12,18 @@ rewritten to match newer behaviour; the newer entry says what changed.
 
 ## Unreleased
 
+- **A refusal for a limit says what happened and what clears it.** `jevlin search`, `search --stdin`,
+  `fetch --stdin`, `decide --stdin` and the MCP tools say the same thing, from one place, for each
+  code the router documents for a limit: out of credit (`credits_exhausted`) now names the console
+  address from `[platform] url` (with none configured the wording is unchanged); an unclaimed agent
+  at its daily ceiling or its rate and concurrency limits is told that claiming the agent lifts them,
+  with the claim link kept beside `credentials.json`, or `jevlin connect` when none is on file;
+  `search_credit_only` says the rest of the week's allowance is for search and that fetch and decide
+  resume at the reset or when credit is added; `rate_limited` and `concurrency` without a
+  `Retry-After`, `paused`, `overloaded`, `spend_unavailable` and `ledger_unavailable` each say how long
+  to wait. A code the client does not know keeps the bare `HTTP <status>` line. In the machine
+  envelope the sentence is `error.message` with `source` `client` for these codes; no field is added
+  or removed.
 - **Cursor plugin manifest.** `plugin/.cursor-plugin/plugin.json` sits beside the Claude and
   portable manifests, so Cursor installs the setup skill from this repository and, once listed,
   from its Marketplace. Preflight holds it to the release's version with the other three.

@@ -286,6 +286,9 @@ type searchOutcome struct {
 	Attempts int
 	Traced   bool
 	Retried  bool
+	// Limits is what the installation adds to a refusal for a limit; the
+	// caller sets it after the search, and only a refusal reads it.
+	Limits limitHints
 	// FormsDropped: the retry went without objective and search_queries.
 	// Either the router refused the request as malformed_json while it
 	// carried them, or it refused the trace, and a router that old
@@ -575,6 +578,9 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		_ = ops.spawnConnectResume(*cfgPath) // best effort; the next search resumes it if this one could not even start
 	}
 
+	if !out.ok() {
+		out.Limits = limitHintsFor(cfg, out.HTTPStatus)
+	}
 	if machine {
 		env, code := searchEnvelopeOf(out, view)
 		emitMachine(stdout, env)
@@ -626,35 +632,27 @@ func renderSearchForHuman(out searchOutcome, format string, keySrc keySource, st
 	} else {
 		_, _ = stdout.Write(out.RawBody)
 	}
+	// A refusal for a limit says what happened and what clears it, from the
+	// words every surface shares (limitMessage), branched on the router's
+	// own machine code and never its message. No portal URL is hardcoded: the
+	// top-up address is the configured [platform] url, and with none the
+	// sentence names the console without a link. A code this client does not
+	// know falls through to the bare status line below rather than a guess.
+	if out.HasRouterErr {
+		if msg, ok := limitMessage(out.HTTPStatus, out.RouterErr.Code, out.RetryAfterMS, out.HasRetryAfter, out.Limits); ok {
+			fmt.Fprintf(stderr, "\njevlin: HTTP %d — %s\n", out.HTTPStatus, msg)
+			if out.HTTPStatus >= 500 {
+				return exitServerErr
+			}
+			return exitClientErr
+		}
+	}
 	switch {
 	case out.HTTPStatus >= 500:
 		fmt.Fprintf(stderr, "\njevlin: HTTP %d\n", out.HTTPStatus)
 		return exitServerErr
 	case out.HTTPStatus == http.StatusUnauthorized:
 		fmt.Fprintf(stderr, "\njevlin: HTTP %d — the router refused the key (from %s); store a valid one with: jevlin login\n", out.HTTPStatus, keySrc)
-		return exitClientErr
-	case out.HTTPStatus == http.StatusPaymentRequired:
-		// Each 402 names the one remedy that clears it, branched on the
-		// router's own machine code — never its message — and only for
-		// codes this client knows. A 402 with an unrecognized code keeps
-		// the bare status line rather than guessing at advice. No portal
-		// URL is printed here: the portal's origin is configuration
-		// ([platform] url), not something search resolves, and a
-		// hardcoded address would be wrong for every other deployment.
-		code := ""
-		if out.HasRouterErr {
-			code = out.RouterErr.Code
-		}
-		switch code {
-		case "credits_exhausted":
-			fmt.Fprintf(stderr, "\njevlin: HTTP %d — the account is out of credit; retrying will not fix it. Top up at the platform console.\n", out.HTTPStatus)
-		case "spend_ceiling":
-			fmt.Fprintf(stderr, "\njevlin: HTTP %d — a spend cap is reached. `jevlin limits` shows the caps and today's spend; the day resets at UTC midnight, the week on Monday, the month on the 1st.\n", out.HTTPStatus)
-		case "budget_exceeded":
-			fmt.Fprintf(stderr, "\njevlin: HTTP %d — no provider set fits this tier's per-query ceiling; retry with a cheaper -tier, not as-is.\n", out.HTTPStatus)
-		default:
-			fmt.Fprintf(stderr, "\njevlin: HTTP %d\n", out.HTTPStatus)
-		}
 		return exitClientErr
 	case out.HTTPStatus == http.StatusTooManyRequests && out.HasRetryAfter:
 		// The router said when the same search may be sent again; nothing
