@@ -406,6 +406,8 @@ type decideOutcome struct {
 	RequestID     string
 	Decision      *routerDecideResponse
 	Models        *routerDecideModels
+	// Limits: as searchOutcome's.
+	Limits limitHints
 }
 
 // performDecide sends one POST under ctx's deadline. Never retried: a
@@ -577,6 +579,9 @@ func decideEnvelopeOf(out decideOutcome) (decideEnvelope, int) {
 	}
 	if out.HasRouterErr {
 		env.Error = routerMessage(out.RouterErr.Error)
+		if msg, ok := limitMessage(out.HTTPStatus, out.RouterErr.Code, out.RetryAfterMS, out.HasRetryAfter, out.Limits); ok {
+			env.Error = &machineError{Message: boundMessage(msg), Source: "client"}
+		}
 	}
 	if env.Error == nil {
 		switch c.Code {
@@ -751,6 +756,7 @@ func decideMainIn(cancelOn func() (context.Context, context.CancelFunc), now fun
 	} else {
 		out = performDecide(ctx, now, endpoint, key, payload)
 	}
+	out.Limits = limitHintsFor(cfg, tierNone)
 	env, code := decideEnvelopeOf(out)
 	emitDecide(stdout, env)
 	return code
