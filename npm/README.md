@@ -8,7 +8,7 @@
   <a href="https://jevlin.ai"><img src="https://img.shields.io/badge/jevlin.ai-site-111" alt="jevlin.ai"></a>
 </p>
 
-**Supersearch for coding agents.** jevlin gives your coding agent one web search that asks
+**SuperSearch for coding agents.** jevlin gives your coding agent one web search that asks
 several search engines at once and returns a single merged list, with every result naming the
 engines that found it.
 
@@ -196,7 +196,7 @@ installs a patch release (0.8.0 to 0.8.1) itself and leaves a new minor release 
 - [Privacy](https://github.com/jevlinai/jevlin-go/blob/main/docs/privacy.md): what jevlin sends, per agent, and how to switch it off.
 - [Reference](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md): every command and flag, tiers and providers, the `--stdin`
   request and its envelope, config, files.
-- [Web search router vs Supersearch](https://jevlin.ai/web-search-router/): what asking every engine finds that a web search
+- [Web search router vs SuperSearch](https://jevlin.ai/web-search-router/): what asking every engine finds that a web search
   router sending each query to one engine does not, measured on 485 questions.
 - [CHANGELOG.md](https://github.com/jevlinai/jevlin-go/blob/main/CHANGELOG.md): what changed in each release.
 - [SECURITY.md](https://github.com/jevlinai/jevlin-go/blob/main/SECURITY.md): how to report a vulnerability.
