@@ -14,16 +14,21 @@ rewritten to match newer behaviour; the newer entry says what changed.
 
 - **A refusal for a limit says what happened and what clears it.** `jevlin search`, `search --stdin`,
   `fetch --stdin`, `decide --stdin` and the MCP tools say the same thing, from one place, for each
-  code the router documents for a limit: out of credit (`credits_exhausted`) now names the console
-  address from `[platform] url` (with none configured the wording is unchanged); an unclaimed agent
-  at its daily ceiling or its rate and concurrency limits is told that claiming the agent lifts them,
-  with the claim link kept beside `credentials.json`, or `jevlin connect` when none is on file;
-  `search_credit_only` says the rest of the week's allowance is for search and that fetch and decide
-  resume at the reset or when credit is added; `rate_limited` and `concurrency` without a
-  `Retry-After`, `paused`, `overloaded`, `spend_unavailable` and `ledger_unavailable` each say how long
-  to wait. A code the client does not know keeps the bare `HTTP <status>` line. In the machine
-  envelope the sentence is `error.message` with `source` `client` for these codes; no field is added
-  or removed.
+  code the router documents for a limit. Out of credit (`credits_exhausted`) names the top-up address
+  from `[platform] url`, which a config naming none resolves to the compiled portal. `spend_ceiling`
+  says it is the daily ceiling, a cap set on the account, or what running requests hold until they
+  settle; `concurrency` says it is requests in flight or no room for a new idempotency key, which can
+  happen with nothing running. `search_credit_only`, `budget_exceeded`, `rate_limited`, `paused`,
+  `overloaded`, `spend_unavailable` and `ledger_unavailable` each say what clears them or how long to wait. For
+  `rate_limited`, `spend_ceiling` and `concurrency`, an agent that appears to be unclaimed is told
+  that an unclaimed agent's limit is lower and that claiming raises it (conditionally, where the code
+  has another cause), and that a person runs `jevlin connect` for the claim link. That is said only
+  when the refused request carried this installation's registered agent's own key: not one from
+  `JEVLIN_API_KEY` or `jevlin login`, and not while a registration is being published or was
+  replaced during the request. No refusal carries a claim link. A code the client does not know keeps
+  the bare `HTTP <status>` line, and a 429 carrying `Retry-After` the router's retry time, as before.
+  In the machine envelope the sentence is `error.message` with `source` `client` for these codes; no
+  field is added or removed.
 - **Cursor plugin manifest.** `plugin/.cursor-plugin/plugin.json` sits beside the Claude and
   portable manifests, so Cursor installs the setup skill from this repository and, once listed,
   from its Marketplace. Preflight holds it to the release's version with the other three.

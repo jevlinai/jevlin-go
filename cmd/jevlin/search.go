@@ -578,8 +578,8 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		_ = ops.spawnConnectResume(*cfgPath) // best effort; the next search resumes it if this one could not even start
 	}
 
-	if !out.ok() {
-		out.Limits = limitHintsFor(cfg, out.HTTPStatus)
+	if !out.ok() && out.HasRouterErr {
+		out.Limits = limitHintsFor(cfg, out.HTTPStatus, out.RouterErr.Code, key, keySrc)
 	}
 	if machine {
 		env, code := searchEnvelopeOf(out, view)
@@ -635,9 +635,10 @@ func renderSearchForHuman(out searchOutcome, format string, keySrc keySource, st
 	// A refusal for a limit says what happened and what clears it, from the
 	// words every surface shares (limitMessage), branched on the router's
 	// own machine code and never its message. No portal URL is hardcoded: the
-	// top-up address is the configured [platform] url, and with none the
-	// sentence names the console without a link. A code this client does not
-	// know falls through to the bare status line below rather than a guess.
+	// top-up address is the configured [platform] url, which a config naming
+	// none resolves to the compiled portal. A code this client does not know
+	// falls through to the lines below rather than a guess: the router's
+	// retry time on a 429 that carries Retry-After, the bare status otherwise.
 	if out.HasRouterErr {
 		if msg, ok := limitMessage(out.HTTPStatus, out.RouterErr.Code, out.RetryAfterMS, out.HasRetryAfter, out.Limits); ok {
 			fmt.Fprintf(stderr, "\njevlin: HTTP %d — %s\n", out.HTTPStatus, msg)

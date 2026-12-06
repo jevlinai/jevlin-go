@@ -756,8 +756,8 @@ func decideMainIn(cancelOn func() (context.Context, context.CancelFunc), now fun
 	} else {
 		out = performDecide(ctx, now, endpoint, key, payload)
 	}
-	if out.Fault == faultRouterStatus {
-		out.Limits = limitHintsFor(cfg, out.HTTPStatus)
+	if out.Fault == faultRouterStatus && out.HasRouterErr {
+		out.Limits = limitHintsFor(cfg, out.HTTPStatus, out.RouterErr.Code, key, keySrc)
 	}
 	env, code := decideEnvelopeOf(out)
 	emitDecide(stdout, env)

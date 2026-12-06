@@ -18,26 +18,16 @@ import (
 	"github.com/jevlinai/jevlin-go/pkg/config"
 )
 
-const (
-	hintConsole = "https://console.example.test"
-	hintClaim   = "https://console.example.test/claim/AB12CD34"
-)
+const hintConsole = "https://console.example.test"
 
+// The sentence for each code under each thing the installation can add to
+// it: a portal or none, a Retry-After or none, and the claim hint, which
+// only the three codes an unclaimed agent's tier can cause ever carry.
 func TestLimitMessageNamesWhatClearsEachCode(t *testing.T) {
 	none := limitHints{}
 	withURL := limitHints{PlatformURL: hintConsole}
-	unclaimedNoLink := limitHints{PlatformURL: hintConsole, Unclaimed: true}
-	unclaimedLink := limitHints{PlatformURL: hintConsole, Unclaimed: true, ClaimURL: hintClaim}
-	claimedWithStaleLink := limitHints{PlatformURL: hintConsole, ClaimURL: hintClaim}
-
-	const (
-		noLinkLine = " This agent is unclaimed. Claiming it lifts the limits: run `jevlin connect` for a claim link."
-		linkLine   = " This agent is unclaimed. Claiming it lifts the limits: open " + hintClaim + " in a browser."
-		spendCap   = "a spend cap is reached. `jevlin limits` shows the caps and today's spend; the day resets at UTC midnight, " +
-			"the week on Monday, the month on the 1st."
-		rateNoWait = "the request rate limit is reached; wait about a minute, then try again."
-		inFlight   = "too many requests are in flight at once; wait for the running ones to finish, then try again."
-	)
+	unclaimed := limitHints{PlatformURL: hintConsole, Unclaimed: true}
+	words := wantLimitWords(hintConsole)
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -46,48 +36,47 @@ func TestLimitMessageNamesWhatClearsEachCode(t *testing.T) {
 		hints  limitHints
 		want   string
 	}{
-		{"out of credit, no platform url keeps today's words", 402, "credits_exhausted", 0, none,
+		{"out of credit, no portal keeps main's words", 402, "credits_exhausted", 0, none,
 			"the account is out of credit; retrying will not fix it. Top up at the platform console."},
-		{"out of credit, platform url configured", 402, "credits_exhausted", 0, withURL,
-			"the account is out of credit; retrying will not fix it. Top up at " + hintConsole + "; requests resume within a minute of payment."},
-		{"out of credit, unclaimed: a claim does not add credit", 402, "credits_exhausted", 0, unclaimedLink,
-			"the account is out of credit; retrying will not fix it. Top up at " + hintConsole + "; requests resume within a minute of payment."},
+		{"out of credit, a portal", 402, "credits_exhausted", 0, withURL, words["credits_exhausted"]},
+		{"out of credit, unclaimed: a claim adds no credit", 402, "credits_exhausted", 0, unclaimed, words["credits_exhausted"]},
 
-		{"spend ceiling", 402, "spend_ceiling", 0, none, spendCap},
-		{"spend ceiling, claimed agent with a stale link on file", 402, "spend_ceiling", 0, claimedWithStaleLink, spendCap},
-		{"spend ceiling, unclaimed, no link on file", 402, "spend_ceiling", 0, unclaimedNoLink, spendCap + noLinkLine},
-		{"spend ceiling, unclaimed, link on file", 402, "spend_ceiling", 0, unclaimedLink, spendCap + linkLine},
+		{"spend cap, no portal", 402, "spend_ceiling", 0, none,
+			"the daily spend ceiling or a cap set on the account is reached, or requests still running hold what is left " +
+				"until they settle. `jevlin limits` shows the caps and spend; a cap you set can be raised in the platform " +
+				"console, and the day resets at UTC midnight."},
+		{"spend cap, a portal", 402, "spend_ceiling", 0, withURL, words["spend_ceiling"]},
+		{"spend cap, unclaimed", 402, "spend_ceiling", 0, unclaimed, words["spend_ceiling"] + wantClaimHint["spend_ceiling"]},
 
-		{"credit kept for search, no platform url", 402, "search_credit_only", 0, none,
-			"the weekly allowance left is for search only, so fetch and decide are refused until it resets; search still works. " +
-				"`jevlin limits` shows the week's spend, and adding credit clears it sooner."},
-		{"credit kept for search, platform url configured", 402, "search_credit_only", 0, withURL,
-			"the weekly allowance left is for search only, so fetch and decide are refused until it resets; search still works. " +
-				"`jevlin limits` shows the week's spend, and adding credit at " + hintConsole + " clears it sooner."},
+		{"credit kept for search, no portal", 402, "search_credit_only", 0, none,
+			"the weekly allowance left is for search only, so fetch and decide are refused until it resets; search still " +
+				"works. `jevlin limits` shows the week's spend, and adding credit clears it sooner."},
+		{"credit kept for search, unclaimed: a claim leaves the allowance as it is", 402, "search_credit_only", 0, unclaimed,
+			words["search_credit_only"]},
 
-		{"budget exceeded", 402, "budget_exceeded", 0, none,
-			"no provider set fits this tier's per-query ceiling; retry with a cheaper -tier, not as-is."},
+		{"budget exceeded, unclaimed", 402, "budget_exceeded", 0, unclaimed, words["budget_exceeded"]},
 
-		{"rate limited, no Retry-After", 429, "rate_limited", 0, none, rateNoWait},
-		{"rate limited, Retry-After", 429, "rate_limited", 2000, none, "the request rate limit is reached; retry after 2 seconds."},
-		{"rate limited, unclaimed", 429, "rate_limited", 0, unclaimedLink, rateNoWait + linkLine},
-		{"concurrency, no Retry-After", 429, "concurrency", 0, none, inFlight},
-		{"concurrency, Retry-After", 429, "concurrency", 1000, none, "too many requests are in flight at once; retry after 1 second."},
-		{"concurrency, unclaimed, no link", 429, "concurrency", 0, unclaimedNoLink, inFlight + noLinkLine},
+		{"rate limited, Retry-After", 429, "rate_limited", 2000, none, words["rate_limited"]},
+		{"rate limited, no Retry-After", 429, "rate_limited", 0, none,
+			"the request rate limit is reached; wait about a minute, then try again."},
+		{"rate limited, unclaimed", 429, "rate_limited", 2000, unclaimed, words["rate_limited"] + wantClaimHint["rate_limited"]},
 
-		{"paused, no Retry-After", 503, "paused", 0, none,
-			"the platform is paused, which nothing on this machine can change; try again in a few minutes."},
+		{"concurrency, Retry-After", 429, "concurrency", 1000, none, words["concurrency"]},
+		{"concurrency, no Retry-After", 429, "concurrency", 0, none,
+			"too many requests are in flight, or the router has no room to hold a new idempotency key, which can happen " +
+				"with nothing running; wait a second, then try again."},
+		{"concurrency, unclaimed", 429, "concurrency", 1000, unclaimed, words["concurrency"] + wantClaimHint["concurrency"]},
+
+		{"paused, no Retry-After, unclaimed", 503, "paused", 0, unclaimed, words["paused"]},
 		{"paused, Retry-After", 503, "paused", 30000, none,
 			"the platform is paused, which nothing on this machine can change; retry after 30 seconds."},
+		{"overloaded, Retry-After, unclaimed: waiting clears it, not a claim", 503, "overloaded", 1000, unclaimed, words["overloaded"]},
 		{"overloaded, no Retry-After", 503, "overloaded", 0, none,
 			"the router is at its limit of requests in flight; try again in a few seconds."},
-		{"overloaded, unclaimed: waiting clears it, not a claim", 503, "overloaded", 0, unclaimedLink,
-			"the router is at its limit of requests in flight; try again in a few seconds."},
-		{"spend unavailable", 503, "spend_unavailable", 0, none,
-			"the router could not read its spend counter and sent nothing, so nothing was charged; wait a second and try again, " +
-				"doubling the wait each time."},
-		{"ledger unavailable", 503, "ledger_unavailable", 1000, none,
-			"the router could not record the charge, so it sent no answer and charged nothing; retry after 1 second."},
+		{"spend unavailable, unclaimed", 503, "spend_unavailable", 0, unclaimed, words["spend_unavailable"]},
+		{"ledger unavailable, Retry-After", 503, "ledger_unavailable", 1000, none, words["ledger_unavailable"]},
+		{"ledger unavailable, no Retry-After", 503, "ledger_unavailable", 0, none,
+			"the router could not record the charge, so it sent no answer and charged nothing; try again in a second."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := limitMessage(tc.status, tc.code, tc.retry, tc.retry > 0, tc.hints)
@@ -97,9 +86,9 @@ func TestLimitMessageNamesWhatClearsEachCode(t *testing.T) {
 		})
 	}
 
-	// Anything else keeps the bare status line: an unknown code, no code,
-	// a documented code with its own wording elsewhere, and a known code on
-	// a status the router does not give it.
+	// Anything else keeps what the caller said before: an unknown code, no
+	// code, a documented code with its own wording elsewhere, and a known
+	// code on a status the router does not give it.
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -115,10 +104,56 @@ func TestLimitMessageNamesWhatClearsEachCode(t *testing.T) {
 		{"the message is not the code", 402, "the account is out of credit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, ok := limitMessage(tc.status, tc.code, 0, false, unclaimedLink); ok {
+			if got, ok := limitMessage(tc.status, tc.code, 2000, true, unclaimed); ok {
 				t.Errorf("limitMessage guessed %q for %d %q", got, tc.status, tc.code)
 			}
 		})
+	}
+}
+
+// A portal's address is said whole or not at all. Every message, the claim
+// hint included, fits the envelope's bound under the compiled portal, so an
+// agent reads exactly what the terminal says; a portal long enough to be
+// cut is not named, and the console is.
+func TestALimitMessageNamesThePortalWholeOrNotAtAll(t *testing.T) {
+	for _, r := range limitRefusalCases {
+		for _, unclaimed := range []bool{false, true} {
+			for _, hasRetry := range []bool{false, true} {
+				h := limitHints{PlatformURL: config.DefaultPlatformBaseURL, Unclaimed: unclaimed}
+				msg, ok := limitMessage(r.status, r.code, 1000, hasRetry, h)
+				if !ok || boundMessage(msg) != msg {
+					t.Errorf("%s (unclaimed %v, Retry-After %v): %q does not reach an envelope whole", r.code, unclaimed, hasRetry, msg)
+				}
+			}
+		}
+	}
+	long := hintConsole + "/" + strings.Repeat("a", machineMessageCap)
+	for _, code := range []string{"credits_exhausted", "spend_ceiling", "search_credit_only"} {
+		got, ok := limitMessage(402, code, 0, false, limitHints{PlatformURL: long})
+		want, _ := limitMessage(402, code, 0, false, limitHints{})
+		if !ok || got != want || strings.Contains(got, hintConsole) {
+			t.Errorf("%s under a portal too long to bound:\n  %q\nwant\n  %q", code, got, want)
+		}
+	}
+}
+
+// The key and the journal are read again after the registration, so a
+// registration replaced between the first look and the records is seen:
+// unclaimedCheckedHook replaces it at exactly that moment.
+func TestTheClaimHintReadsTheKeyAgainAfterTheRecords(t *testing.T) {
+	li := newLimitInstall(t, 429, "rate_limited", "1", false)
+	must(t, li.publish(limitKeyOne, "agent-1"))
+	if !registeredAgentUnclaimed(li.conf.Search, limitKeyOne, keyFromFile) {
+		t.Fatal("the registered agent's own key, unclaimed, is not recognized")
+	}
+	unclaimedCheckedHook = func() {
+		if err := li.publish(limitKeyTwo, "agent-2"); err != nil {
+			t.Errorf("replacing the registration between the reads: %v", err)
+		}
+	}
+	t.Cleanup(func() { unclaimedCheckedHook = nil })
+	if registeredAgentUnclaimed(li.conf.Search, limitKeyOne, keyFromFile) {
+		t.Error("a registration replaced between the reads still earned the old key the claim hint")
 	}
 }
 
@@ -284,10 +319,15 @@ func (li *limitInstall) register(agentID, status string) error {
 	return store.SaveAgentRegistration(rec)
 }
 
+// claimLink is the link the claim record holds: on the configured portal,
+// so it is one `jevlin connect` would print, and a refusal that printed the
+// stored link would print it.
+func (li *limitInstall) claimLink() string {
+	return strings.TrimRight(li.conf.Platform.BaseURL, "/") + "/claim/" + limitClaim
+}
+
 func (li *limitInstall) claimRecord(agentID string) error {
-	return saveClaim(li.conf.Search, auth.ClaimBootstrap{
-		AgentID: agentID, ClaimURL: li.fr.srv.URL + "/claim/" + limitClaim, ClaimCode: limitClaim,
-	})
+	return saveClaim(li.conf.Search, auth.ClaimBootstrap{AgentID: agentID, ClaimURL: li.claimLink(), ClaimCode: limitClaim})
 }
 
 // publish leaves a finished, unclaimed registration as connect does: the
@@ -323,7 +363,7 @@ func (li *limitInstall) journal(agentID, key string) error {
 		return err
 	}
 	return j.Save(auth.PendingRegistration{
-		AgentID: agentID, Key: key, ClaimURL: li.fr.srv.URL + "/claim/EF56GH78", ClaimCode: "EF56GH78",
+		AgentID: agentID, Key: key, ClaimURL: strings.TrimRight(li.conf.Platform.BaseURL, "/") + "/claim/EF56GH78", ClaimCode: "EF56GH78",
 		ClaimExpiresAt: "2026-12-13T00:00:00Z", Status: "unclaimed",
 	})
 }
@@ -523,6 +563,9 @@ func TestTheClaimHintNeedsTheRegisteredAgentsOwnKey(t *testing.T) {
 			t.Run(tc.name+"/"+code, func(t *testing.T) {
 				status, retryAfter := limitRefusalCase(t, code)
 				li := newLimitInstall(t, status, code, retryAfter, false)
+				if printableClaimURL(li.claimLink(), li.conf.Platform.BaseURL, nil) == "" {
+					t.Fatalf("the fixture's claim link %q is not one connect would print, so its absence proves nothing", li.claimLink())
+				}
 				must(t, tc.setup(t, li))
 				want := wantLimitWords(config.DefaultPlatformBaseURL)[code]
 				if tc.hint {
