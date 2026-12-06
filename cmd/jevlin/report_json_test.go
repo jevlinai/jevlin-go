@@ -362,7 +362,7 @@ func TestConnectJSONExposesClaimArtifactsAndNoCredential(t *testing.T) {
 	reg := auth.AgentRegistration{
 		AgentID:        "agent-fictional-9",
 		Status:         "unclaimed",
-		ClaimExpiresAt: "2026-09-13T00:00:00Z",
+		ClaimExpiresAt: "2099-09-13T00:00:00Z",
 	}
 	if err := store.SaveAgentRegistration(reg); err != nil {
 		t.Fatal(err)
