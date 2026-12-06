@@ -141,7 +141,7 @@ func newLimitFixture(t *testing.T, status int, code, retryAfter string, registra
 		t.Fatal(err)
 	}
 	// The fake router is on loopback, so it can stand in for the platform too.
-	if err := os.WriteFile(cfg, append(raw, []byte("\n[platform]\nurl = \""+fr.srv.URL+"\"\n")...), 0o600); err != nil {
+	if err := os.WriteFile(cfg, append(raw, []byte("\n[platform]\nurl = \""+fr.srv.URL+"\"\n")...), 0o600); err != nil { // #nosec G703 -- the config file in this test's own temp dir
 		t.Fatal(err)
 	}
 	if registration != "" {
