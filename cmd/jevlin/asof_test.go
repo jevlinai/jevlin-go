@@ -9,6 +9,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -300,6 +301,11 @@ func TestEveryAsOfRefusalKeepsItsCodeAndClass(t *testing.T) {
 		{422, "as_of_unsupported_for_selection", actionFixInput, false},
 		{403, "as_of_requires_platform_key", actionCheckAccess, false},
 		{429, "as_of_rate_limited", actionRetry, true},
+		// The undated drop's own refusals: the service judges the value and
+		// whether the search has a cutoff at all.
+		{400, "undated_invalid", actionFixInput, false},
+		{400, "undated_requires_as_of", actionFixInput, false},
+		{400, "undated_conflict", actionFixInput, false},
 	} {
 		message := "as_of: a fictional refusal for " + tc.code
 		handler := func(w http.ResponseWriter, _ *http.Request) {
@@ -430,4 +436,108 @@ func boolString(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// -undated asks a dated search to drop pages no engine dated, so what is
+// left has a known date on or before the cutoff's day. The value is checked
+// here because it is one of two words; whether the search has a cutoff is
+// not, because a pinned run key carries its own cutoff and the key is an
+// opaque string to this client — a local refusal would block the one case
+// the drop exists for. The service answers that with undated_requires_as_of.
+func TestUndatedFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		stdin string
+		// want is the value the body must carry; "" means the key must be
+		// absent. exit and reqs are what the run must end as.
+		want   string
+		exit   int
+		reqs   int
+		stderr string
+	}{
+		{name: "drop, with a cutoff", args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "drop", "q"}, want: "drop", reqs: 1},
+		{name: "keep, with a cutoff", args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "keep", "q"}, want: "keep", reqs: 1},
+		{name: "a dated search without the flag", args: []string{"-as-of", "2026-03-01T12:00:00Z", "q"}, reqs: 1},
+		{name: "a live search", args: []string{"q"}, reqs: 1},
+		{name: "a wrong value", args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "Drop", "q"},
+			exit: exitUsage, stderr: "-undated must be keep or drop"},
+		{name: "an empty value", args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "", "q"},
+			exit: exitUsage, stderr: "-undated must be keep or drop"},
+		{name: "after the query words", args: []string{"-as-of", "2026-03-01T12:00:00Z", "q", "-undated", "drop"},
+			exit: exitUsage, stderr: "after the query words"},
+		{name: "past the delimiter, so it is text", args: []string{"-as-of", "2026-03-01T12:00:00Z", "--", "q", "-undated", "drop"}, reqs: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+			args := append([]string{"-config", cfg}, tc.args...)
+			code, out, errOut := runSearch(t, fixedSearchOps(root), asOfEnv, args...)
+			if code != tc.exit {
+				t.Fatalf("exit %d, want %d: %s %s", code, tc.exit, out, errOut)
+			}
+			if len(fr.reqs) != tc.reqs {
+				t.Fatalf("%d requests, want %d", len(fr.reqs), tc.reqs)
+			}
+			if tc.stderr != "" && !strings.Contains(errOut, tc.stderr) {
+				t.Errorf("stderr %q does not say %q", errOut, tc.stderr)
+			}
+			if tc.reqs == 0 {
+				return
+			}
+			var body map[string]any
+			if err := json.Unmarshal(fr.body, &body); err != nil {
+				t.Fatal(err)
+			}
+			got, has := body["undated"]
+			switch {
+			case tc.want == "" && has:
+				t.Errorf("the body carried undated=%v and should not: %s", got, fr.body)
+			case tc.want != "" && got != tc.want:
+				t.Errorf("undated=%v, want %q: %s", got, tc.want, fr.body)
+			}
+		})
+	}
+
+	// --stdin carries its own fields, so the flag is refused beside it.
+	t.Run("beside --stdin", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+		code, out, _ := runSearchStdin(t, fixedSearchOps(root), asOfEnv, `{"version":1,"query":"q"}`,
+			"-config", cfg, "-undated", "drop")
+		env := decodeEnvelope(t, out)
+		if code != exitUsage || env["code"] != codeInvalidFlags || len(fr.reqs) != 0 {
+			t.Errorf("exit %d envelope %v, %d requests", code, env, len(fr.reqs))
+		}
+	})
+
+	// Without a cutoff the request is still sent, and the service's refusal
+	// is what the user sees: this client cannot tell a pinned run key from
+	// an ordinary one.
+	t.Run("without a cutoff, the service refuses", func(t *testing.T) {
+		fr, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"undated needs as_of","code":"undated_requires_as_of"}`))
+		})
+		code, _, errOut := runSearch(t, fixedSearchOps(root), asOfEnv, "-config", cfg, "-undated", "drop", "q")
+		if code != exitClientErr {
+			t.Errorf("exit %d, want %d", code, exitClientErr)
+		}
+		if len(fr.reqs) != 1 {
+			t.Fatalf("%d requests, want exactly one (not retried)", len(fr.reqs))
+		}
+		var body map[string]any
+		if err := json.Unmarshal(fr.body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["undated"] != "drop" {
+			t.Errorf("the request did not carry the drop: %s", fr.body)
+		}
+		// The human format says only the status, as it does for every
+		// router refusal; the code and the message are the envelope's,
+		// which TestEveryAsOfRefusalKeepsItsCodeAndClass holds for the
+		// three undated_* codes.
+		if !strings.Contains(errOut, "HTTP 400") {
+			t.Errorf("stderr does not report the refusal: %q", errOut)
+		}
+	})
 }

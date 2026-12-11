@@ -583,7 +583,7 @@ read about the behaviour, the line ends with a pointer to that section of `docs/
   [reference, Credentials](docs/reference.md#credentials).
 - **The search protocol** — `search.go` owns the request and the fail-open trace, and on the
   command line refuses a flag that changes the request (`requestFlags`: `-tier`, `-view`,
-  `-fresh`, `-as-of` and the rollout flags) written after the query words, bare or with
+  `-fresh`, `-as-of`, `-undated` and the rollout flags) written after the query words, bare or with
   `=value`, rather than searching for it and sending the search without it, unless it follows a
   `--` that ended the flags, walked as the flag parser walks them (`requestFlagAmongWords`,
   `parsedPastDelimiter`), or one among the query words

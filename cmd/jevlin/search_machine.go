@@ -888,6 +888,9 @@ type machineMergedPage struct {
 	// caller compares it with the question's time, and a reformatted date
 	// would be this client's claim rather than the provider's.
 	Published string `json:"published,omitempty"`
+	// DateEvidence is a dated search's statement about this page:
+	// published_before, same_day or undated. Absent on a live search.
+	DateEvidence string `json:"date_evidence,omitempty"`
 	// Snippet is the router's excerpt: since Jevlin-core #55 every
 	// provider's text for the page, joined; before it, the longest one.
 	Snippet string `json:"snippet,omitempty"`
@@ -1059,6 +1062,12 @@ type machineCitation struct {
 	URL     string `json:"url,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Snippet string `json:"snippet,omitempty"`
+	// DateEvidence and Published come from a dated search only, as the
+	// router sent them: published_before, same_day or undated, and the
+	// earliest date any provider gave the page. Both absent on a live
+	// search, so a live envelope is what it was.
+	DateEvidence string `json:"date_evidence,omitempty"`
+	Published    string `json:"published,omitempty"`
 }
 
 // machineResultOf is data, not presentation. Answers and snippets are
@@ -1144,7 +1153,10 @@ func machineResultOf(s routerSuccess, view string) *machineResult {
 			// pins routerCitation's fields, so one the router grows stops
 			// the build's tests until someone decides whether the machine
 			// contract carries it.
-			mc.Citations = append(mc.Citations, machineCitation{URL: cit.URL, Title: cit.Title, Snippet: cit.Snippet})
+			mc.Citations = append(mc.Citations, machineCitation{
+				URL: cit.URL, Title: cit.Title, Snippet: cit.Snippet,
+				DateEvidence: cit.DateEvidence, Published: cit.Published,
+			})
 		}
 		candidates = append(candidates, mc)
 	}
@@ -1171,14 +1183,15 @@ func mergedOf(r routerResponse, full bool) []machineMergedPage {
 	pages := make([]machineMergedPage, 0, len(*r.Merged))
 	for _, m := range *r.Merged {
 		page := machineMergedPage{
-			URL:       m.URL,
-			ResultID:  m.ResultID,
-			SourceID:  m.SourceID,
-			Title:     m.Title,
-			Published: m.Published,
-			Snippet:   m.Excerpt,
-			FoundBy:   []string{},
-			FoundIn:   []machineMergedPosition{},
+			URL:          m.URL,
+			ResultID:     m.ResultID,
+			SourceID:     m.SourceID,
+			Title:        m.Title,
+			Published:    m.Published,
+			DateEvidence: m.DateEvidence,
+			Snippet:      m.Excerpt,
+			FoundBy:      []string{},
+			FoundIn:      []machineMergedPosition{},
 			// The router's rank is 1-based and this envelope's has always
 			// been 0-based. A rank below 1 is not one the router writes;
 			// it is held at 0 rather than carried out as a negative.

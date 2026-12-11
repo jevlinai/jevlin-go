@@ -175,6 +175,10 @@ type searchCall struct {
 	// request), as the caller wrote it, and goes out only when set: without
 	// it the body is exactly a live search's.
 	AsOf *string
+	// Undated is a dated search's treatment of pages no provider dated
+	// ("keep" or "drop", -undated), as the caller gave it, and goes out only
+	// when set. Without it the body is exactly what it was.
+	Undated *string
 	// Rollout is the search's rollout tag (-rollout-question, -rollout-group
 	// and -rollout-id, or "rollout" in a --stdin request), exactly as the
 	// caller gave it, and goes out only when set.
@@ -206,7 +210,7 @@ func (f *givenString) Set(s string) error {
 // -config, -format and -timeout are not among them: they choose where the
 // request goes, how the answer is printed and how long to wait for it, and
 // as words they are common in searches about other programs' flags.
-var requestFlags = []string{"tier", "view", "fresh", "as-of", "rollout-question", "rollout-group", "rollout-id"}
+var requestFlags = []string{"tier", "view", "fresh", "as-of", "undated", "rollout-question", "rollout-group", "rollout-id"}
 
 // requestFlagAmongWords is the flag of requestFlags one of the query words
 // names, with one dash or two and with or without "=value", as "-as-of", or
@@ -323,6 +327,8 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	fresh := fs.Bool("fresh", false, "run the search live instead of serving a result cached in the last 15 minutes; costs the same as any live search")
 	asOfFlag := &givenString{}
 	fs.Var(asOfFlag, "as-of", "a dated search: the web as it was saved at or before this RFC 3339 time with a zone, e.g. 2026-03-01T12:00:00Z")
+	undatedFlag := &givenString{}
+	fs.Var(undatedFlag, "undated", "on a dated search: keep (the default) keeps pages with no publication date, drop removes them")
 	// The rollout tag's three ids, each given at most once: a second value
 	// for one id would leave the flag package to keep one of the two.
 	rolloutQuestion, rolloutGroup, rolloutID := &onceString{}, &onceString{}, &onceString{}
@@ -347,6 +353,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	var mergedLimit, maxChars, pageChars *int
 	var cache string
 	var asOf *string
+	var undated *string
 	var rollout *rolloutTag
 	if machine {
 		// No positional query in machine mode: two sources for the same
@@ -390,6 +397,10 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--as-of is for the command line; a --stdin request carries \"as_of\""))
 		}
+		if undatedFlag.given {
+			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+				"--undated is for the command line; a --stdin request carries \"undated\""))
+		}
 		if rolloutQuestion.set || rolloutGroup.set || rolloutID.set {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--rollout-question, --rollout-group and --rollout-id are for the command line; a --stdin request carries \"rollout\""))
@@ -407,6 +418,23 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 			}
 			v := asOfFlag.value
 			asOf = &v
+		}
+		if undatedFlag.given {
+			// keep or drop, as the service names them, case included. The
+			// value is checked here because there is one of two it can be
+			// and a typo is a mistake worth a round trip. Whether the
+			// search has a cutoff is NOT checked: a pinned run key carries
+			// its own cutoff and the key is an opaque string here, so a
+			// local refusal would block the one case the drop exists for.
+			// The service answers that with undated_requires_as_of.
+			switch undatedFlag.value {
+			case "keep", "drop":
+				v := undatedFlag.value
+				undated = &v
+			default:
+				fmt.Fprintf(stderr, "jevlin search: -undated must be keep or drop, not %q\n", oneLine(undatedFlag.value, 40))
+				return exitUsage
+			}
 		}
 		tag, ierr := rolloutTagOfFlags(rolloutQuestion, rolloutGroup, rolloutID)
 		if ierr != nil {
@@ -551,6 +579,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		PageChars:     pageChars,
 		Cache:         cache,
 		AsOf:          asOf,
+		Undated:       undated,
 		Rollout:       rollout,
 		FastSet:       fastSetFor(ctx, *tier, cfgSource, strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key, getenv),
 		Trace:         trace,
@@ -751,6 +780,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 	}
 	if call.AsOf != nil {
 		body["as_of"] = *call.AsOf
+	}
+	if call.Undated != nil {
+		body["undated"] = *call.Undated
 	}
 	if call.Rollout != nil {
 		body["rollout"] = call.Rollout
@@ -1338,6 +1370,13 @@ type routerCitation struct {
 	Snippet string `json:"snippet,omitempty"`
 	Rank    int    `json:"rank,omitempty"`
 	Form    int    `json:"form,omitempty"`
+	// DateEvidence is how sure a dated search is that the page predates the
+	// cutoff: published_before, same_day or undated. A live search carries
+	// none. Published is the earliest date any provider gave the page; the
+	// contract lists it for a merged entry, and a service sends it on a
+	// citation too, so it decodes as optional here.
+	DateEvidence string `json:"date_evidence,omitempty"`
+	Published    string `json:"published,omitempty"`
 }
 
 // routerMergedPage is one page of the router's merged view. Every field
@@ -1364,6 +1403,8 @@ type routerMergedPage struct {
 	Exclusive    bool            `json:"exclusive,omitempty"`
 	Votes        int             `json:"votes,omitempty"`
 	MatchedTerms []string        `json:"matched_terms,omitempty"`
+	// DateEvidence as on a citation: a dated search only.
+	DateEvidence string `json:"date_evidence,omitempty"`
 }
 
 // routerFoundBy is one listing of a merged page: the provider, its 1-based

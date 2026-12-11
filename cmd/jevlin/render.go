@@ -290,6 +290,18 @@ func renderForModel(r routerResponse) string {
 				b.printf(" — %s", t)
 			}
 			b.writeString("\n")
+			// A dated search's own line: a page published before the cutoff
+			// and a page nobody dated must not read alike. Its own line,
+			// not appended to the title, which is cut to renderTitleCap and
+			// would swallow it. An unknown value is printed as the service
+			// sent it, sanitized, rather than dropped.
+			if e := oneLine(cit.DateEvidence, renderProviderCap); e != "" {
+				if p := oneLine(cit.Published, renderProviderCap); p != "" {
+					b.printf("     date: %s, published %s\n", e, p)
+				} else {
+					b.printf("     date: %s\n", e)
+				}
+			}
 			if s := oneLine(cit.Snippet, renderSnippetCap); s != "" {
 				b.printf("     %s\n", s)
 			}

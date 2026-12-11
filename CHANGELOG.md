@@ -12,6 +12,23 @@ rewritten to match newer behaviour; the newer entry says what changed.
 
 ## Unreleased
 
+- **A dated search says what it knows about each result's date.** Every citation and merged page
+  of a dated search carries the service's own statement — `published_before` (a day before the
+  cutoff's day), `same_day` (the cutoff's day, which may be after the cutoff time) or `undated`
+  (no engine gave it a date). `-format model` prints it as a `date:` line under the result, with
+  the publication date beside it where the service gave one; `-format json` already printed the
+  service's bytes; the `--stdin` envelope carries it on citations and merged pages. A search the
+  service answers without it — every live search, and a dated one from a service that does not
+  send it yet — prints exactly what it printed before, which three golden files hold.
+- **`jevlin search -undated drop`** asks a dated search to leave out the pages no engine dated,
+  so every page left has a known date on or before the cutoff's day; `keep` is the default and
+  the flag may be left out entirely, which sends the request this client always sent. The value
+  must be `keep` or `drop`. A search with `-undated` and no `-as-of` is still sent: a pinned run
+  key carries its own cutoff and the key is an opaque string here, so refusing locally would
+  block the one case the drop exists for — the service answers `undated_requires_as_of` when
+  there is no cutoff at all, and `undated_invalid` for a value it does not take.
+- This change touches no provider adapter, so no adapter needs a live smoke for it.
+
 - **A refusal for a limit says what happened and what clears it.** `jevlin search`, `search --stdin`,
   `fetch --stdin`, `decide --stdin` and the MCP tools say the same thing, from one place, for each
   code the router documents for a limit. Out of credit (`credits_exhausted`) names the top-up address

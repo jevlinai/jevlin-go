@@ -7,7 +7,7 @@ says what is written into each agent.
 
 | command | flags | what it does |
 |---|---|---|
-| `search` | `--stdin`, `-tier fast\|balanced\|max`, `-format json\|model`, `-view merged`, `--fresh`, `--as-of time`, `--rollout-question id`, `--rollout-group id`, `--rollout-id id`, `-timeout d` (default 1m0s), `-config file` | One web search. `--stdin` for agents ([the request](#the---stdin-request)); `<query words>` for a person ([the human form](#the-human-form-and-powershell)). `--fresh` skips the router's cache, as `"cache": "refresh"` does in a request; `--as-of` makes it a [dated search](#dated-search-and-dated-reads), as `"as_of"` does; `--rollout-question`, `--rollout-group` and `--rollout-id` give it a [rollout tag](#rollout-tags), as `"rollout"` does. |
+| `search` | `--stdin`, `-tier fast\|balanced\|max`, `-format json\|model`, `-view merged`, `--fresh`, `--as-of time`, `--undated keep\|drop`, `--rollout-question id`, `--rollout-group id`, `--rollout-id id`, `-timeout d` (default 1m0s), `-config file` | One web search. `--stdin` for agents ([the request](#the---stdin-request)); `<query words>` for a person ([the human form](#the-human-form-and-powershell)). `--fresh` skips the router's cache, as `"cache": "refresh"` does in a request; `--as-of` makes it a [dated search](#dated-search-and-dated-reads), as `"as_of"` does, and `--undated drop` then leaves out the pages no engine dated; `--rollout-question`, `--rollout-group` and `--rollout-id` give it a [rollout tag](#rollout-tags), as `"rollout"` does. |
 | `fetch` | `--stdin` (required), `-timeout d` (default 1m0s), `-config file` | The full text of pages a search returned, for agents ([Reading a page in full](#reading-a-page-in-full)). |
 | `decide` | `--stdin` or `--models` (exactly one, required), `-timeout d` (default 1m0s), `-config file` | Typed questions about a state, answered by a decision model, for agents; `--models` lists the models ([Asking a decision model](#asking-a-decision-model)). |
 | `mcp` | `-log`, `-config file` | `search --stdin`, `fetch --stdin`, `decide --stdin` and `decide --models` as MCP tools, over stdio, for a host that registers it ([MCP server](#mcp-server)). |
@@ -110,6 +110,7 @@ and the query's length are not checked here, and the router answers for them.
 | `objective` | Experimental and optional. What you are trying to find out, in your own words: a non-blank string of at most 4096 bytes. The router may pass it to the providers that accept a goal and use it when it ranks the pool; how it uses it is still being tested, so the skill no longer asks for it. |
 | `search_queries` | 1 to 4 more wordings of `query`, each a non-blank string of at most 4096 bytes, searched beside it; a repeat is dropped. Each extra wording costs about as much as another search. |
 | `as_of` | An RFC 3339 time with a zone, such as `"2026-03-01T12:00:00Z"`: a [dated search](#dated-search-and-dated-reads), the web as it was saved at or before then. Absent, the search is live. |
+| `undated` | `"keep"` (the default) or `"drop"`, on the command line only (`--undated`): on a dated search, whether a page no engine dated stays in the list. `"drop"` leaves only pages with a known date on or before the cutoff's day. Sent without a cutoff, the service answers `400 undated_requires_as_of`. |
 | `rollout` | `{"question_id": "…", "group_id": "…", "rollout_id": "…"}`, `group_id` optional, each 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`: a [rollout tag](#rollout-tags). Absent, the search is untagged. |
 
 ### The envelope
@@ -150,6 +151,7 @@ answer does not let them be found) and `best_rank`, counted from 0. A router tha
 | `result.filters_applied` | One entry per filter the request carried. `recency` has `requested`, `published_after` (the cut-off used), `sent_to` and `not_sent` (the providers the filter did and did not go to) and `dropped` (pages the router removed); `domain_filter` the same without `published_after`. Present, every page was held to the filter; absent on a request that carried one, the router predates the report. |
 | `result.forms_dropped` | `true` when the search ran without `objective` and `search_queries` ([Bounds](#bounds)). |
 | `result.as_of` | On a [dated search](#dated-search-and-dated-reads) only: the cutoff it was served at, in UTC to the second. `result.filters_applied.as_of` then has `cutoff` and `dropped`, the results the router removed for a publication date after the cutoff's day. |
+| `date_evidence` | On a [dated search](#dated-search-and-dated-reads) only, on each citation and each merged page: `"published_before"` (published a day before the cutoff's UTC day), `"same_day"` (the cutoff's day, so it may still be after the cutoff time) or `"undated"` (no engine gave it a date). A live search carries none. `-format model` prints it as a `date:` line under the result, with `published` beside it when the service gave one. |
 
 An answer with no merged view gets `result.merged: []`, with the candidates as the router sent them
 in the full view; the search is still `ok`. `status`, `doctor`, `connect` and `limits` take `-json`
@@ -188,7 +190,7 @@ in its output and `-format json` on stderr, beside the router's bytes. A 429 tha
 give it a [rollout tag](#rollout-tags).
 
 The flags go before the query words. The flag parser stops at the first word, so a flag that
-changes what is sent, `-tier`, `-view`, `--fresh`, `--as-of` or a rollout flag, written after
+changes what is sent, `-tier`, `-view`, `--fresh`, `--as-of`, `--undated` or a rollout flag, written after
 them, with one dash or two and as `--as-of 2026-03-01T12:00:00Z` or
 `--as-of=2026-03-01T12:00:00Z`, would be searched for and the search sent without it: a live
 search for a dated one, with nothing to say so. It is refused, exit 2, and nothing is sent.
