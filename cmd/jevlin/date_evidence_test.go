@@ -60,7 +60,7 @@ func TestAnUndatedResponsePrintsByteForByte(t *testing.T) {
 				t.Logf("golden written (exit %d)", code)
 				return
 			}
-			want, err := os.ReadFile(path)
+			want, err := os.ReadFile(path) // #nosec G304 -- a testdata path this test builds from a fixed name, not an external one
 			if err != nil {
 				t.Fatal(err)
 			}
