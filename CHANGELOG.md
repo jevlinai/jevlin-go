@@ -27,6 +27,18 @@ rewritten to match newer behaviour; the newer entry says what changed.
   key carries its own cutoff and the key is an opaque string here, so refusing locally would
   block the one case the drop exists for — the service answers `undated_requires_as_of` when
   there is no cutoff at all, and `undated_invalid` for a value it does not take.
+- **`jevlin run-keys mint | list | revoke`** makes a run its own pinned key: every search or
+  page read it makes is served at one cutoff, inside the budgets given (`-searches`, `-reads`,
+  `-spend-micros`, at least one, where `0` means refuse at once), until `-expires-at`. The
+  minting key is the one this installation already holds, and it is held to this
+  installation's router as every other sender's key is. **The minted key goes to the file
+  named by `-out` and nowhere else**: the file is created owner-only before the request is
+  sent, so a secret is never read from the wire with nowhere safe to put it; it is removed
+  again if the mint is refused; a key the file could not take is revoked at once and its id is
+  printed either way. The key is never printed, never written to `credentials.json`, and
+  never accepted in a command line — an argument that looks like one is refused without being
+  echoed back. Give it to a run through the environment:
+  `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`.
 - This change touches no provider adapter, so no adapter needs a live smoke for it.
 
 - **A refusal for a limit says what happened and what clears it.** `jevlin search`, `search --stdin`,
