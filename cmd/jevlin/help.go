@@ -393,7 +393,8 @@ has the access rules of the directory it is created in.
 
 Give it to one run through the environment, never in a command line:
 
-  JEVLIN_API_KEY="$(cat /path/to/run.key)" jevlin search -as-of 2026-03-01T00:00:00Z <query words>
+  JEVLIN_API_KEY="$(cat ./run.key)" \
+    jevlin search -as-of 2026-03-01T00:00:00Z <query words>
 
 mint flags:
   -as-of time       required: the cutoff every call of this key is served at
@@ -420,8 +421,9 @@ serve run keys), run_key_not_found, run_key_not_revoked (its message names
 the id to revoke by hand) and pinned_key_dated_only (a run key cannot mint).
 
 examples:
-  jevlin run-keys mint -as-of 2026-03-01T00:00:00Z -expires-at 2026-12-21T00:00:00Z \
-    -searches 200 -spend-micros 2000000 -label "run 7" -out ./run.key
+  jevlin run-keys mint -as-of 2026-03-01T00:00:00Z \
+    -expires-at 2026-12-21T00:00:00Z -searches 200 \
+    -spend-micros 2000000 -label "run 7" -out ./run.key
   jevlin run-keys list
   jevlin run-keys revoke rk-1
 `
