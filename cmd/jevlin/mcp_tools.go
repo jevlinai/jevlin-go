@@ -136,7 +136,7 @@ func searchInputSchema() map[string]any {
 				"(up to 365 days back). For evaluating or backtesting on questions whose answers came later."),
 			"undated": map[string]any{"type": "string", "enum": []string{"keep", "drop"},
 				"description": `Only with "as_of". "drop" removes pages no provider dated, which cannot be ` +
-					`shown to be from before the cutoff; "keep", the default, keeps them, labelled as undated.`},
+					`shown to be from before the cutoff; "keep", the default, keeps them, labeled as undated.`},
 			"rollout": rolloutSchema("search"),
 		},
 	}
