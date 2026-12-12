@@ -110,7 +110,7 @@ and the query's length are not checked here, and the router answers for them.
 | `objective` | Experimental and optional. What you are trying to find out, in your own words: a non-blank string of at most 4096 bytes. The router may pass it to the providers that accept a goal and use it when it ranks the pool; how it uses it is still being tested, so the skill no longer asks for it. |
 | `search_queries` | 1 to 4 more wordings of `query`, each a non-blank string of at most 4096 bytes, searched beside it; a repeat is dropped. Each extra wording costs about as much as another search. |
 | `as_of` | An RFC 3339 time with a zone, such as `"2026-03-01T12:00:00Z"`: a [dated search](#dated-search-and-dated-reads), the web as it was saved at or before then. Absent, the search is live. |
-| `undated` | `"keep"` (the default) or `"drop"`, on the command line only (`--undated`): on a dated search, whether a page no engine dated stays in the list. `"drop"` leaves only pages with a known date on or before the cutoff's day. Sent without a cutoff, the service answers `400 undated_requires_as_of`. |
+| `undated` | `"keep"` (the default) or `"drop"`: on a dated search, whether a page no engine dated stays in the list. `"drop"` leaves only pages with a known date on or before the cutoff's day. The command line's `--undated` is the same. Sent without a cutoff, the service answers `400 undated_requires_as_of`. A value that is neither, or the field named twice, is refused here, exit 2 `undated_invalid`. |
 | `rollout` | `{"question_id": "…", "group_id": "…", "rollout_id": "…"}`, `group_id` optional, each 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`: a [rollout tag](#rollout-tags). Absent, the search is untagged. |
 
 ### The envelope
@@ -151,7 +151,7 @@ answer does not let them be found) and `best_rank`, counted from 0. A router tha
 | `result.filters_applied` | One entry per filter the request carried. `recency` has `requested`, `published_after` (the cut-off used), `sent_to` and `not_sent` (the providers the filter did and did not go to) and `dropped` (pages the router removed); `domain_filter` the same without `published_after`. Present, every page was held to the filter; absent on a request that carried one, the router predates the report. |
 | `result.forms_dropped` | `true` when the search ran without `objective` and `search_queries` ([Bounds](#bounds)). |
 | `result.as_of` | On a [dated search](#dated-search-and-dated-reads) only: the cutoff it was served at, in UTC to the second. `result.filters_applied.as_of` then has `cutoff` and `dropped`, the results the router removed for a publication date after the cutoff's day. |
-| `date_evidence` | On a [dated search](#dated-search-and-dated-reads) only, on each citation and each merged page: `"published_before"` (published a day before the cutoff's UTC day), `"same_day"` (the cutoff's day, so it may still be after the cutoff time) or `"undated"` (no engine gave it a date). A live search carries none. `-format model` prints it as a `date:` line under the result, with `published` beside it when the service gave one. |
+| `date_evidence` | On a [dated search](#dated-search-and-dated-reads) only, on each citation and each merged page: `"published_before"` (published a day before the cutoff's UTC day), `"same_day"` (the cutoff's day, so it may still be after the cutoff time) or `"undated"` (no engine gave it a date). A live search carries none. `-format model` prints it as a `date:` line under the result, naming the listing's own `published` date when the service gave one. The evidence is about the page, computed from the earliest date any index gave it; a citation's `published` is the date the index that listed it gave, and two indexes can list one page with different dates. |
 
 An answer with no merged view gets `result.merged: []`, with the candidates as the router sent them
 in the full view; the search is still `ok`. `status`, `doctor`, `connect` and `limits` take `-json`
@@ -266,10 +266,14 @@ call is `ok`. A repeat of the same dated search is served from the router's cach
 that asked; `cache: "refresh"` asks again. The router serves dated searches only where it turns
 them on.
 
-Two refusals are this client's, before anything is sent: an `as_of` that is not a non-blank
-string or is named more than once (`as_of_invalid`) and one beside `recency`
-(`as_of_with_recency`), each exit 2,
-`usage_error`, `fix_input`. On the command line `--as-of` goes before the query words; after
+Three refusals are this client's, before anything is sent: an `as_of` that is not a non-blank
+string or is named more than once (`as_of_invalid`), one beside `recency`
+(`as_of_with_recency`), and an `undated` that is neither `"keep"` nor `"drop"` or is named more
+than once (`undated_invalid`) — on the command line `--undated` with any other value is the same
+refusal. Each is exit 2,
+`usage_error`, `fix_input`. Whether a cutoff is present is *not* checked here: a pinned run key
+carries its own cutoff and is an opaque string to this client, so the service answers that
+with `undated_requires_as_of`. On the command line `--as-of` goes before the query words; after
 them it is refused, exit 2, rather than searched for as words in a live search
 ([the human form](#the-human-form-and-powershell)). Everything else the router judges, and its
 code and `error.message` are passed on under the class of its HTTP status:
@@ -284,8 +288,16 @@ code and `error.message` are passed on under the class of its HTTP status:
 | 422 `as_of_unsupported_for_selection`: no index the tier or `providers` selected serves it; the message names one that does | 3 | `fix_input` | `false` |
 | 403 `as_of_requires_platform_key`: the account's own provider key would carry the call | 3 | `check_access` | `false` |
 | 429 `as_of_rate_limited`: dated calls are spaced at one a second across the whole service, shared by every account; wait `retry_after_ms` | 3 | `retry` | `true` |
+| 400 `undated_invalid`: `undated` is not `"keep"` or `"drop"` | 3 | `fix_input` | `false` |
+| 400 `undated_requires_as_of`: `undated` without `as_of` | 3 | `fix_input` | `false` |
+| 400 `undated_conflict`: `undated` beside something it does not combine with | 3 | `fix_input` | `false` |
 
 Nothing here sends a refused request again; on a 429 the caller waits and asks again.
+
+A service that does not serve `undated` yet refuses it as an unknown body field: `400
+malformed_json`, "request body is not valid JSON for this endpoint". That answer names nothing,
+so when the request carried `undated` this client adds one line on stderr saying the service
+does not take it yet — the call still exits 3 with the service's own code.
 
 ### Rollout tags
 

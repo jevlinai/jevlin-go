@@ -134,6 +134,9 @@ func searchInputSchema() map[string]any {
 				"description": `"refresh" runs the search live rather than from a recent cached result, for questions about what is happening now.`},
 			"as_of": stringProp("Optional. An RFC 3339 time with a zone: return the web as it was saved at or before then " +
 				"(up to 365 days back). For evaluating or backtesting on questions whose answers came later."),
+			"undated": map[string]any{"type": "string", "enum": []string{"keep", "drop"},
+				"description": `Only with "as_of". "drop" removes pages no provider dated, which cannot be ` +
+					`shown to be from before the cutoff; "keep", the default, keeps them, labelled as undated.`},
 			"rollout": rolloutSchema("search"),
 		},
 	}

@@ -455,6 +455,9 @@ func TestUndatedFlag(t *testing.T) {
 		exit   int
 		reqs   int
 		stderr string
+		// code is the envelope's own code, for the --stdin cases, where a
+		// refusal goes to stdout as an envelope and not to stderr.
+		code string
 	}{
 		{name: "drop, with a cutoff", args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "drop", "q"}, want: "drop", reqs: 1},
 		{name: "keep, with a cutoff", args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "keep", "q"}, want: "keep", reqs: 1},
@@ -467,13 +470,54 @@ func TestUndatedFlag(t *testing.T) {
 		{name: "after the query words", args: []string{"-as-of", "2026-03-01T12:00:00Z", "q", "-undated", "drop"},
 			exit: exitUsage, stderr: "after the query words"},
 		{name: "past the delimiter, so it is text", args: []string{"-as-of", "2026-03-01T12:00:00Z", "--", "q", "-undated", "drop"}, reqs: 1},
+		// The --stdin request carries the field itself, which is what the
+		// refusal of the flag beside --stdin tells the caller to do.
+		{name: "--stdin, drop with a cutoff", want: "drop", reqs: 1,
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":"drop"}`},
+		{name: "--stdin, keep with a cutoff", want: "keep", reqs: 1,
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":"keep"}`},
+		{name: "--stdin, without the field", reqs: 1,
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z"}`},
+		// Sent without a cutoff, as on the command line: a pinned run key
+		// carries its own, so the service judges this one.
+		{name: "--stdin, without a cutoff, still sent", want: "drop", reqs: 1,
+			stdin: `{"version":1,"query":"q","undated":"drop"}`},
+		{name: "--stdin, a wrong value", exit: exitUsage, code: "undated_invalid",
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":"Drop"}`},
+		{name: "--stdin, an empty value", exit: exitUsage, code: "undated_invalid",
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":""}`},
+		{name: "--stdin, null", exit: exitUsage, code: "undated_invalid",
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":null}`},
+		{name: "--stdin, not a string", exit: exitUsage, code: "undated_invalid",
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":5}`},
+		// The decoder keeps the last of two keys, so without the guard the
+		// search would go out with one treatment chosen by position.
+		{name: "--stdin, the field named twice", exit: exitUsage, code: "undated_invalid",
+			stdin: `{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":"keep","undated":"drop"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
 			args := append([]string{"-config", cfg}, tc.args...)
-			code, out, errOut := runSearch(t, fixedSearchOps(root), asOfEnv, args...)
+			var code int
+			var out, errOut string
+			if tc.stdin != "" {
+				code, out, errOut = runSearchStdin(t, fixedSearchOps(root), asOfEnv, tc.stdin, "-config", cfg)
+			} else {
+				code, out, errOut = runSearch(t, fixedSearchOps(root), asOfEnv, args...)
+			}
 			if code != tc.exit {
 				t.Fatalf("exit %d, want %d: %s %s", code, tc.exit, out, errOut)
+			}
+			if tc.code != "" {
+				var env struct {
+					Code string `json:"code"`
+				}
+				if err := json.Unmarshal([]byte(out), &env); err != nil {
+					t.Fatalf("the envelope did not decode: %v\n%s", err, out)
+				}
+				if env.Code != tc.code {
+					t.Errorf("code %q, want %q: %s", env.Code, tc.code, out)
+				}
 			}
 			if len(fr.reqs) != tc.reqs {
 				t.Fatalf("%d requests, want %d", len(fr.reqs), tc.reqs)
@@ -498,7 +542,10 @@ func TestUndatedFlag(t *testing.T) {
 		})
 	}
 
-	// --stdin carries its own fields, so the flag is refused beside it.
+	// --stdin carries its own fields, so the flag is refused beside it. The
+	// refusal names the field to send instead, and the decoder takes that
+	// field: an agent that does what this message says is not refused a
+	// second time.
 	t.Run("beside --stdin", func(t *testing.T) {
 		fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
 		code, out, _ := runSearchStdin(t, fixedSearchOps(root), asOfEnv, `{"version":1,"query":"q"}`,
@@ -506,6 +553,26 @@ func TestUndatedFlag(t *testing.T) {
 		env := decodeEnvelope(t, out)
 		if code != exitUsage || env["code"] != codeInvalidFlags || len(fr.reqs) != 0 {
 			t.Errorf("exit %d envelope %v, %d requests", code, env, len(fr.reqs))
+		}
+		msg, _ := objOf(env["error"])["message"].(string)
+		for _, want := range []string{`"undated"`, "keep", "drop"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("the refusal does not name %s: %q", want, msg)
+			}
+		}
+		// What the message tells the caller to send is accepted, with the
+		// value it names, and the request goes out carrying it.
+		code, out, _ = runSearchStdin(t, fixedSearchOps(root), asOfEnv,
+			`{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z","undated":"drop"}`, "-config", cfg)
+		if code != 0 || len(fr.reqs) != 1 {
+			t.Fatalf("the message's own advice was refused: exit %d envelope %v, %d requests", code, decodeEnvelope(t, out), len(fr.reqs))
+		}
+		var body map[string]any
+		if err := json.Unmarshal(fr.body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["undated"] != "drop" {
+			t.Errorf("the request carried undated %v", body["undated"])
 		}
 	})
 
@@ -540,4 +607,46 @@ func TestUndatedFlag(t *testing.T) {
 			t.Errorf("stderr does not report the refusal: %q", errOut)
 		}
 	})
+}
+
+// A service that does not serve undated yet refuses the whole body as an
+// unknown field: 400 malformed_json, "request body is not valid JSON for this
+// endpoint". Nothing in that names the field, so it reads as a bug in this
+// client. The hint is added only when the body carried undated; the service's
+// own code and exit are untouched either way.
+func TestAnOldServiceRefusingUndatedSaysWhichFieldItIs(t *testing.T) {
+	const hint = "this service does not take -undated yet"
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		code     string
+		wantHint bool
+	}{
+		{name: "the body carried undated", wantHint: true, code: "malformed_json",
+			args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "drop", "q"}},
+		{name: "the same refusal without undated", code: "malformed_json",
+			args: []string{"-as-of", "2026-03-01T12:00:00Z", "q"}},
+		// Another 400 is not this: the hint would blame the wrong field.
+		{name: "undated, refused for something else", code: "as_of_out_of_range",
+			args: []string{"-as-of", "2026-03-01T12:00:00Z", "-undated", "drop", "q"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"request body is not valid JSON for this endpoint","code":"` + tc.code + `"}`))
+			})
+			args := append([]string{"-config", cfg}, tc.args...)
+			code, _, errOut := runSearch(t, fixedSearchOps(root), asOfEnv, args...)
+			if code != exitClientErr {
+				t.Fatalf("exit %d, want %d: %s", code, exitClientErr, errOut)
+			}
+			if got := strings.Contains(errOut, hint); got != tc.wantHint {
+				t.Errorf("hint present = %v, want %v:\n%s", got, tc.wantHint, errOut)
+			}
+			if !strings.Contains(errOut, "HTTP 400") {
+				t.Errorf("the service's own status is gone from stderr:\n%s", errOut)
+			}
+		})
+	}
 }

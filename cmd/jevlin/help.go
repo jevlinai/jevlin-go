@@ -231,6 +231,9 @@ dated search (as_of, or -as-of):
   sent: a pinned run key carries its own cutoff and the key is opaque here,
   so the service answers undated_requires_as_of if there is no cutoff at
   all. Its other codes are undated_invalid and undated_conflict (fix_input).
+  A service that does not take undated yet refuses the whole body as
+  malformed_json, which names no field; one line on stderr says that is what
+  happened. A --stdin request carries "undated": "keep" or "drop" itself.
 
 rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   {"question_id": "...", "group_id": "..." (optional), "rollout_id": "..."},
