@@ -258,7 +258,7 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	}
 
 	out.code = "router_rejected"
-	var message error = fmt.Errorf("the router answered HTTP %d", resp.StatusCode)
+	message := fmt.Errorf("the router answered HTTP %d", resp.StatusCode)
 	if e, ok := decodeSearchHostError(raw); ok {
 		if c, isCode := machineCodeLike(e.Code); isCode {
 			out.code = c
