@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -67,6 +68,12 @@ type runKeyMeta struct {
 	CreatedAt   string        `json:"created_at,omitempty"`
 	ExpiresAt   string        `json:"expires_at,omitempty"`
 	Active      bool          `json:"active"`
+	// Revoked and LastUsed are the service's, and list -json re-encodes
+	// each key through this type: a field missing here is a field the
+	// envelope drops. Revoked also tells a revoked key from an expired one,
+	// which "not active" alone does not.
+	Revoked  bool   `json:"revoked,omitempty"`
+	LastUsed string `json:"last_used,omitempty"`
 }
 
 // mintAnswer is the 201: the metadata, and the secret this once. Key is
@@ -95,9 +102,14 @@ type runKeysEnvelope struct {
 	Error        *machineError `json:"error,omitempty"`
 }
 
-// givenInt64 is a non-negative integer flag that remembers whether it was
-// given: a budget of 0 is a budget ("refuse at once"), and absent is no
-// budget on that count at all.
+// givenInt64 is a positive integer flag that remembers whether it was given.
+//
+// 0 is refused. At the service a budget field of 0 means *no budget of that
+// kind*, bounded only by the other budgets and the project's own limits — so
+// -spend-micros 0 -searches 500 would mint a key that can spend the
+// project's credit on 500 searches, the opposite of what passing 0 looks
+// like. Leaving a budget out is how to say "no budget of that kind", and
+// -scopes is how to forbid a kind of call.
 type givenInt64 struct {
 	value int64
 	given bool
@@ -109,10 +121,10 @@ func (f *givenInt64) String() string { return strconv.FormatInt(f.value, 10) }
 func (f *givenInt64) Set(s string) error {
 	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if err != nil {
-		return fmt.Errorf("-%s takes a whole number, not %q", f.name, oneLine(s, 40))
+		return fmt.Errorf("-%s takes a whole number, not %s", f.name, looksLikeAKey(oneLine(s, 40)))
 	}
-	if n < 0 {
-		return fmt.Errorf("-%s cannot be negative", f.name)
+	if n < 1 {
+		return fmt.Errorf("-%s must be at least 1; leave it out for no budget of that kind, or use -scopes to forbid a kind of call", f.name)
 	}
 	f.value, f.given = n, true
 	return nil
@@ -152,6 +164,19 @@ func looksLikeAKey(s string) string {
 		return "(a key)"
 	}
 	return s
+}
+
+// runKeysParseErr turns a flag failure into this command's own refusal. The
+// flag package prints "invalid value \"…\" for flag -searches: …" to its
+// output, which echoes the value whole — a key passed by mistake as a budget
+// would reach the terminal and the shell history. Every run-keys flag set
+// has its output discarded, so this is the only line, and it goes through
+// boundMessage, which redacts anything key-shaped.
+func runKeysParseErr(err error) error {
+	if errors.Is(err, flag.ErrHelp) {
+		return errors.New("the flags could not be parsed")
+	}
+	return errors.New("the flags could not be parsed: " + boundMessage(err.Error()))
 }
 
 // runKeysSender is the part every subcommand shares: the configured router,
@@ -233,13 +258,13 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	}
 
 	out.code = "router_rejected"
-	message := fmt.Errorf("the router answered HTTP %d", resp.StatusCode)
+	var message error = fmt.Errorf("the router answered HTTP %d", resp.StatusCode)
 	if e, ok := decodeSearchHostError(raw); ok {
 		if c, isCode := machineCodeLike(e.Code); isCode {
 			out.code = c
 		}
 		if e.Error != "" {
-			message = errors.New(e.Error)
+			message = routerErr{e.Error}
 		}
 	}
 	out.err = message
@@ -263,22 +288,84 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	default:
 		out.exitCode, out.action = exitClientErr, actionFixInput
 	}
+	// A deployment that does not serve run keys answers all three routes
+	// 404 unknown_route. That is most release builds today — the hosted
+	// service offers run keys on its beta only — and no change to the input
+	// helps, so it is not fix_input and it says what it is.
+	if out.code == "unknown_route" {
+		out.action = actionReport
+		out.err = errors.New("this deployment does not serve run keys (the hosted service offers them on its beta only)")
+	}
+	// The one refusal where a person must act: a key is stored, nobody holds
+	// its secret, and it takes one of the project's live slots until it is
+	// revoked. The service gives the remedy as an HTTP call; this command is
+	// the remedy.
+	if out.code == "run_key_not_revoked" {
+		// The service gives the remedy as an HTTP call; this command is the
+		// remedy. Its words are kept, bounded and redacted, since they name
+		// the key — so the composed sentence is this client's, not the
+		// service's alone.
+		out.err = errors.New(boundMessage(message.Error()) +
+			" — revoke it with jevlin run-keys revoke <the id above> (jevlin run-keys list shows it), then mint again")
+	}
 	return out
 }
 
 // retryableAction says which actions mean "the same call may work later".
 func retryableAction(action string) bool { return action == actionRetry }
 
+// routerErr marks a diagnostic as the service's own words. It is remote,
+// untrusted text: bounded and redacted before it reaches a terminal or an
+// envelope, attributed to the router there, and never parsed. A command that
+// handles secrets cannot print it raw — an escape sequence in it is live in
+// the terminal, and a key-shaped string in it is a key-shaped string.
+type routerErr struct{ msg string }
+
+func (e routerErr) Error() string { return e.msg }
+
 func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, action string, retryAfter *int64, err error) int {
+	// Three cases, and the difference matters. An error that *is* a routerErr
+	// is the service's sentence, attributed to it. One that *wraps* a
+	// routerErr is this client's sentence with the service's words inside it,
+	// so it is ours — and the whole of it is bounded and redacted, since part
+	// of it is remote. Anything else is ours alone, printed as written,
+	// because our sentences name the paths and ids we put in them.
+	remote, isRouter := err.(routerErr) //nolint:errorlint // exactly, not wrapped: see above
+	var wrapped routerErr
+	carriesRouter := !isRouter && errors.As(err, &wrapped)
 	if machine {
+		msg := clientMessage(err)
+		switch {
+		case isRouter:
+			msg = routerMessage(remote.msg)
+		case carriesRouter:
+			msg = clientMessage(errors.New(boundMessage(err.Error())))
+		}
 		emitMachine(stdout, runKeysEnvelope{
 			machineHeader: newMachineHeader("run-keys", exitCode, code, retryableAction(action), action),
 			RetryAfterMS:  retryAfter,
-			Error:         clientMessage(err),
+			Error:         msg,
 		})
 		return exitCode
 	}
-	fmt.Fprintln(stderr, "jevlin run-keys:", err)
+	// boundMessage redacts and collapses whitespace, which the envelope
+	// needs; a terminal needs more. ESC and BEL are not whitespace, so a
+	// message carrying them would still set the window title and clear the
+	// screen. oneLine takes them out.
+	text := err.Error()
+	switch {
+	case isRouter:
+		text = oneLine(boundMessage(remote.msg), runKeyMessageCap)
+	case carriesRouter:
+		text = oneLine(boundMessage(err.Error()), runKeyMessageCap)
+	}
+	// A 429's wait is in the envelope; in text mode it was nowhere, while
+	// the help tells people to wait it.
+	if retryAfter != nil {
+		fmt.Fprintf(stderr, "jevlin run-keys: %s (retry in %s)\n", text, retryAfterWords(*retryAfter))
+		return exitCode
+	}
+	fmt.Fprintln(stderr, "jevlin run-keys:", text)
 	return exitCode
 }
 
@@ -327,6 +414,9 @@ func mintOutFile(path string) (*os.File, error) {
 
 func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
 	fs := newFlagSet("run-keys mint", stderr)
+	// The flag package's own error line echoes the value it refused; this
+	// command prints that line itself, redacted (runKeysParseErr).
+	fs.SetOutput(io.Discard)
 	cfgPath := fs.String("config", "", "path to TOML config file")
 	fs.Bool("json", false, "emit one machine envelope instead of the summary")
 	out := fs.String("out", "", "file the minted key is written to, created 0600; required")
@@ -345,7 +435,7 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 	label := fs.String("label", "", "a name for this run, for the key list")
 	if err := fs.Parse(args); err != nil {
 		return failRunKeys(stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
-			errors.New("the flags could not be parsed"))
+			runKeysParseErr(err))
 	}
 	if fs.NArg() != 0 {
 		return failRunKeys(stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
@@ -418,19 +508,30 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 	reply := sender.call(http.MethodPost, "/v1/run-keys", raw)
 	if reply.err != nil {
 		remove()
+		// The request may have arrived and the answer been lost: no answer
+		// at all (a timeout, a connection dropped after the key was
+		// stored), or the service failing after it stored one. A 4xx is a
+		// refusal before anything was stored, and reload_failed is the
+		// service's own "try again", so neither gets the note.
+		if reply.status == 0 || (reply.status >= 500 && reply.code != "reload_failed") {
+			return failRunKeys(stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter,
+				fmt.Errorf("%w — %s", reply.err, mayHaveMinted))
+		}
 		return failRunKeys(stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)
 	}
 	if reply.status != http.StatusCreated {
 		remove()
 		return failRunKeys(stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil,
-			fmt.Errorf("the router answered HTTP %d to a mint, not 201", reply.status))
+			fmt.Errorf("the router answered HTTP %d to a mint, not 201 — %s", reply.status, mayHaveMinted))
 	}
 
 	var answer mintAnswer
 	if err := json.Unmarshal(reply.body, &answer); err != nil {
 		remove()
+		// A 201 whose body cannot be read: the key was minted and its id is
+		// unreadable too, so it can only be found in the list.
 		return failRunKeys(stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil,
-			errors.New("the mint's answer is not JSON"))
+			fmt.Errorf("the mint's answer is not JSON — %s", mayHaveMinted))
 	}
 	// The secret's only name is this closure's parameter: it is never a
 	// variable of this function, so no later line can print it by mistake,
@@ -447,7 +548,11 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 	}(answer.Key)
 	if errors.Is(writeErr, emptyAnswer) {
 		remove()
-		return failRunKeys(stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil, emptyAnswer)
+		// A 201 with no key: minted, and unusable. The id is readable here,
+		// so it can be revoked by name.
+		return failRunKeys(stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil,
+			fmt.Errorf("%w — it is id %s; revoke it with jevlin run-keys revoke %s",
+				emptyAnswer, oneLine(answer.ID, 128), oneLine(answer.ID, 128)))
 	}
 	if writeErr != nil {
 		remove()
@@ -455,8 +560,18 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 		// revoked at once. Whether that worked is said either way, with the
 		// id, so an operator can finish by hand.
 		revoked := "revoked it"
-		if reply := sender.call(http.MethodDelete, "/v1/run-keys/"+url.PathEscape(answer.ID), nil); reply.err != nil || reply.status < 200 || reply.status > 299 {
-			revoked = "could not revoke it: revoke it by hand with jevlin run-keys revoke " + oneLine(answer.ID, 128)
+		byHand := "could not revoke it: revoke it by hand with jevlin run-keys revoke " + oneLine(answer.ID, 128)
+		del := sender.call(http.MethodDelete, "/v1/run-keys/"+url.PathEscape(answer.ID), nil)
+		switch {
+		case del.err != nil || del.status < 200 || del.status > 299:
+			revoked = byHand
+		default:
+			// A 2xx is not a revoke on its own, here as in the revoke
+			// subcommand.
+			var confirm revokeAnswer
+			if err := json.Unmarshal(del.body, &confirm); err != nil || revokeConfirmed(confirm, answer.ID) != nil {
+				revoked = byHand
+			}
 		}
 		return failRunKeys(stdout, stderr, machine, exitTransport, "out_file_unwritable", actionFixInput, nil,
 			fmt.Errorf("the key could not be written to %s, so it was not kept: %v — the key is id %s and this %s",
@@ -474,7 +589,8 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 	printRunKey(stdout, answer.runKeyMeta)
 	fmt.Fprintf(stdout, "secret written to %s (mode 0600)\n", *out)
 	fmt.Fprintf(stdout, "use it for one run, from the environment and never in a command line:\n")
-	fmt.Fprintf(stdout, "  JEVLIN_API_KEY=\"$(cat %s)\" jevlin search -as-of %s <query words>\n", *out, oneLine(answer.AsOf, 40))
+	fmt.Fprintf(stdout, "  JEVLIN_API_KEY=\"$(cat %s)\" jevlin search -as-of %s <query words>\n",
+		shellSingleQuoted(*out), shellSingleQuoted(asOf.value))
 	fmt.Fprintln(stdout, "that file is the only copy; this command cannot show the key again.")
 	return exitOK
 }
@@ -499,11 +615,14 @@ func runKeyScopes(raw string) ([]string, error) {
 
 func runKeysList(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
 	fs := newFlagSet("run-keys list", stderr)
+	// The flag package's own error line echoes the value it refused; this
+	// command prints that line itself, redacted (runKeysParseErr).
+	fs.SetOutput(io.Discard)
 	cfgPath := fs.String("config", "", "path to TOML config file")
 	fs.Bool("json", false, "emit one machine envelope instead of the table")
 	if err := fs.Parse(args); err != nil {
 		return failRunKeys(stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
-			errors.New("the flags could not be parsed"))
+			runKeysParseErr(err))
 	}
 	if fs.NArg() != 0 {
 		return failRunKeys(stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
@@ -541,11 +660,14 @@ func runKeysList(args []string, stdout, stderr io.Writer, machine bool, getenv f
 
 func runKeysRevoke(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
 	fs := newFlagSet("run-keys revoke", stderr)
+	// The flag package's own error line echoes the value it refused; this
+	// command prints that line itself, redacted (runKeysParseErr).
+	fs.SetOutput(io.Discard)
 	cfgPath := fs.String("config", "", "path to TOML config file")
 	fs.Bool("json", false, "emit one machine envelope instead of the line")
 	if err := fs.Parse(args); err != nil {
 		return failRunKeys(stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
-			errors.New("the flags could not be parsed"))
+			runKeysParseErr(err))
 	}
 	if fs.NArg() != 1 {
 		return failRunKeys(stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
@@ -574,12 +696,48 @@ func runKeysRevoke(args []string, stdout, stderr io.Writer, machine bool, getenv
 		return failRunKeys(stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil,
 			errors.New("the revoke's answer is not JSON"))
 	}
+	// People run this during an incident. A 2xx that parses is not a
+	// revoke: only {"id": <the id sent>, "revoked": true} is.
+	if err := revokeConfirmed(answer, id); err != nil {
+		return failRunKeys(stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil, err)
+	}
 	if machine {
 		okRunKeys(stdout, true, answer)
 		return exitOK
 	}
 	fmt.Fprintf(stdout, "revoked %s\n", oneLine(answer.ID, 128))
 	return exitOK
+}
+
+// revokeConfirmed holds a 2xx to the one shape that means the key is gone:
+// the id that was sent, and revoked true. Anything else — another id, no id,
+// revoked false — is an answer this client cannot read as a revoke, and
+// saying "revoked" for it would be worse than saying nothing.
+func revokeConfirmed(answer revokeAnswer, sent string) error {
+	switch {
+	case !answer.Revoked:
+		return fmt.Errorf("the service did not confirm the revoke of %s: it answered 2xx but did not say the key is revoked; check jevlin run-keys list", oneLine(sent, 128))
+	case answer.ID != sent:
+		return fmt.Errorf("the service confirmed a revoke of another key (%s was sent); check jevlin run-keys list", oneLine(sent, 128))
+	}
+	return nil
+}
+
+// runKeyMessageCap bounds the service's own diagnostic on a terminal. It is
+// the envelope's cap, so the two modes say the same thing.
+const runKeyMessageCap = machineMessageCap
+
+// mayHaveMinted goes on every mint failure after the request left: the key
+// may exist, nobody can use it because its secret is lost, and it takes one
+// of the project's live slots until it expires, up to 30 days.
+const mayHaveMinted = "a key may have been minted: check jevlin run-keys list and revoke any you do not hold"
+
+// shellSingleQuoted makes a value safe to paste into a shell command: single
+// quotes, with any single quote inside closed, escaped and reopened. oneLine
+// takes terminal escapes out of remote text but not shell syntax, and the
+// line this builds is made to be pasted.
+func shellSingleQuoted(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // checkRunKeyID refuses an id that could change which route is called. The
@@ -605,9 +763,12 @@ func checkRunKeyID(id string) error {
 // printRunKey is one key for a person: what it is pinned to, what it has
 // spent of what it may, and when it stops. Never its secret.
 func printRunKey(stdout io.Writer, k runKeyMeta) {
-	state := "revoked or expired"
-	if k.Active {
+	state := "expired"
+	switch {
+	case k.Active:
 		state = "active"
+	case k.Revoked:
+		state = "revoked"
 	}
 	fmt.Fprintf(stdout, "%s  %s\n", oneLine(k.ID, 128), state)
 	if k.Label != "" {
@@ -615,6 +776,9 @@ func printRunKey(stdout io.Writer, k runKeyMeta) {
 	}
 	fmt.Fprintf(stdout, "  as of        %s\n", oneLine(k.AsOf, 40))
 	fmt.Fprintf(stdout, "  expires      %s\n", oneLine(k.ExpiresAt, 40))
+	if k.LastUsed != "" {
+		fmt.Fprintf(stdout, "  last used    %s\n", oneLine(k.LastUsed, 40))
+	}
 	if len(k.Scopes) > 0 {
 		clean := make([]string, 0, len(k.Scopes))
 		for _, s := range k.Scopes {

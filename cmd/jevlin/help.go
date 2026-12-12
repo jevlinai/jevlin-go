@@ -382,7 +382,14 @@ const runKeysUsage = `usage: jevlin run-keys mint -as-of time -expires-at time -
 
 A run key is pinned: every search or page read it makes is served at one
 cutoff, inside the budgets you set, until it expires. One key of the project
-mints it, which is the key this installation already holds.
+mints it, which is the key this installation already holds — minting needs a
+key issued with the keys:mint scope, which no key holds by default, so
+JEVLIN_API_KEY="$(cat ./minting.key)" jevlin run-keys mint ... supplies one
+for a single command.
+
+Run keys are on the hosted service's beta only. Elsewhere all three routes
+answer 404 unknown_route, which is reported, not something a different input
+would fix.
 
 The minted key is shown once, by the service, and goes to the file named by
 -out and nowhere else. That file is created owner-only (0600) before the
@@ -398,13 +405,16 @@ Give it to one run through the environment, never in a command line:
 
 mint flags:
   -as-of time       required: the cutoff every call of this key is served at
-  -expires-at time  required: when the key stops working, at most 30 days ahead
+  -expires-at time  required: when the key stops working, at most 30 days
+                    ahead and no later than the minting key's own expiry
   -out file         required: where the key is written, created 0600
   -searches n       how many searches it may run
   -reads n          how many page reads it may make
   -spend-micros n   how much it may spend, in micro-dollars
-                    (at least one of the three budgets is required; 0 means
-                    refuse at once, not "no cap")
+                    (at least one of the three is required, each 1 or more;
+                    a budget left out is bounded only by the others and by
+                    the project's limits — use -scopes to forbid a kind of
+                    call)
   -scopes list      search, read, or both; unset, those the minting key holds
   -group-id id      the rollout group this run belongs to
   -label text       a name for the run, shown by list

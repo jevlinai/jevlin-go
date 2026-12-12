@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,6 +20,18 @@ const (
 	mintedSecret = "sr-SENTINELMINTED-0f3a9c51d2"  // #nosec G101 -- a fictional sentinel these tests look for in the output, not a credential
 	mintingKey   = "sr-SENTINELMINTING-77b2e1aa90" // #nosec G101 -- the same
 )
+
+// assertNoSecret: neither sentinel may appear in anything a caller sees.
+func assertNoSecret(t *testing.T, outputs ...string) {
+	t.Helper()
+	for _, s := range outputs {
+		for _, secret := range []string{mintedSecret, mintingKey} {
+			if strings.Contains(s, secret) {
+				t.Errorf("a secret reached the output:\n%s", s)
+			}
+		}
+	}
+}
 
 func runRunKeys(t *testing.T, env map[string]string, args ...string) (int, string, string) {
 	t.Helper()
@@ -65,15 +78,6 @@ func TestMintSendsExactlyTheFieldsGiven(t *testing.T) {
 			want: map[string]any{
 				"as_of": "2026-03-01T00:00:00Z", "expires_at": "2026-12-21T00:00:00Z",
 				"budget": map[string]any{"searches": 5.0},
-			},
-		},
-		{
-			// A budget of nothing is a budget: refuse at once, not "no cap".
-			name: "a spend budget of zero",
-			args: []string{"-as-of", "2026-03-01T00:00:00Z", "-expires-at", "2026-12-21T00:00:00Z", "-spend-micros", "0"},
-			want: map[string]any{
-				"as_of": "2026-03-01T00:00:00Z", "expires_at": "2026-12-21T00:00:00Z",
-				"budget": map[string]any{"spend_micros": 0.0},
 			},
 		},
 		{
@@ -125,7 +129,15 @@ func TestMintRefusesABadRequestWithoutSendingOrCreating(t *testing.T) {
 		says string
 	}{
 		{name: "no budget", args: base, says: "a budget is required"},
-		{name: "a negative budget", args: append(append([]string{}, base...), "-searches", "-1"), says: "cannot be negative"},
+		{name: "a negative budget", args: append(append([]string{}, base...), "-searches", "-1"), says: "must be at least 1"},
+		// At the service a budget of 0 means no budget of that kind, so
+		// -spend-micros 0 -searches 500 would mint a key that can spend the
+		// project's credit on 500 searches. It is refused here.
+		{name: "a budget of zero", args: append(append([]string{}, base...), "-searches", "0"), says: "must be at least 1"},
+		{name: "a spend budget of zero", args: append(append([]string{}, base...), "-spend-micros", "0"), says: "must be at least 1"},
+		// A key passed by mistake as a budget value must not be echoed, by
+		// this command's message or by the flag package's own.
+		{name: "a key as a budget value", args: append(append([]string{}, base...), "-searches", mintedSecret), says: "takes a whole number"},
 		{name: "a fractional budget", args: append(append([]string{}, base...), "-searches", "1.5"), says: "whole number"},
 		{name: "an unknown scope", args: append(append([]string{}, base...), "-searches", "1", "-scopes", "search,read,write"), says: "-scopes takes search and read"},
 		{name: "a repeated scope", args: append(append([]string{}, base...), "-searches", "1", "-scopes", "search,search"), says: "twice"},
@@ -442,7 +454,14 @@ func TestRevokeRefusesAnUnsafeID(t *testing.T) {
 		var path string
 		_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) {
 			path = r.URL.EscapedPath()
-			_, _ = w.Write([]byte(`{"id":"x","revoked":true}`))
+			// Echo the id that was sent: a revoke is reported as done only
+			// when the service confirms this key, so a fixed id here would
+			// be testing that rule rather than the path escaping.
+			b, err := json.Marshal(revokeAnswer{ID: id, Revoked: true})
+			if err != nil {
+				panic(err)
+			}
+			_, _ = w.Write(b)
 		})
 		if code, _, errOut := runRunKeys(t, mintingEnv(), "revoke", "-config", cfg, id); code != exitOK {
 			t.Errorf("%q: exit %d %q", id, code, errOut)
@@ -504,20 +523,29 @@ func TestEveryRunKeyRefusalKeepsItsCodeAndClass(t *testing.T) {
 		action    string
 		exit      int
 		retryable bool
+		// ours: this client decides the message rather than passing the
+		// service's on. says, when set, is what the message must contain.
+		ours bool
+		says string
 	}{
-		{403, "scope", actionCheckAccess, exitClientErr, false},
-		{429, "rate_limited", actionRetry, exitClientErr, true},
-		{400, "as_of_invalid", actionFixInput, exitClientErr, false},
-		{400, "as_of_out_of_range", actionFixInput, exitClientErr, false},
-		{400, "invalid_request", actionFixInput, exitClientErr, false},
-		{400, "malformed_json", actionFixInput, exitClientErr, false},
-		{502, "reload_failed", actionRetry, exitServerErr, true},
-		{404, "unknown_route", actionFixInput, exitClientErr, false},
-		{409, "run_keys_limit", actionFixInput, exitClientErr, false},
-		{404, "run_key_not_found", actionFixInput, exitClientErr, false},
-		{500, "run_key_not_revoked", actionReport, exitServerErr, false},
-		{403, "pinned_key_dated_only", actionCheckAccess, exitClientErr, false},
-		{401, "bad_key", actionLogin, exitClientErr, false},
+		{403, "scope", actionCheckAccess, exitClientErr, false, false, ""},
+		{429, "rate_limited", actionRetry, exitClientErr, true, false, ""},
+		{400, "as_of_invalid", actionFixInput, exitClientErr, false, false, ""},
+		{400, "as_of_out_of_range", actionFixInput, exitClientErr, false, false, ""},
+		{400, "invalid_request", actionFixInput, exitClientErr, false, false, ""},
+		{400, "malformed_json", actionFixInput, exitClientErr, false, false, ""},
+		{502, "reload_failed", actionRetry, exitServerErr, true, false, ""},
+		// Most deployments answer this, and no change to the input helps:
+		// run keys are on the hosted service's beta only.
+		{404, "unknown_route", actionReport, exitClientErr, false, true, "does not serve run keys"},
+		{409, "run_keys_limit", actionFixInput, exitClientErr, false, false, ""},
+		{404, "run_key_not_found", actionFixInput, exitClientErr, false, false, ""},
+		// A key is stored, nobody holds its secret, and it holds a live slot
+		// until it is revoked. The service's words are kept and this
+		// command's own remedy added, so the sentence is this client's.
+		{500, "run_key_not_revoked", actionReport, exitServerErr, false, true, "jevlin run-keys revoke"},
+		{403, "pinned_key_dated_only", actionCheckAccess, exitClientErr, false, false, ""},
+		{401, "bad_key", actionLogin, exitClientErr, false, false, ""},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			message := "run-keys: a fictional refusal for " + tc.code + " (id rk-9)"
@@ -538,8 +566,24 @@ func TestEveryRunKeyRefusalKeepsItsCodeAndClass(t *testing.T) {
 			if code != tc.exit || env["code"] != tc.code || env["action"] != tc.action || env["retryable"] != tc.retryable {
 				t.Errorf("exit %d envelope %v, want exit %d %s %s retryable=%v", code, env, tc.exit, tc.code, tc.action, tc.retryable)
 			}
-			if msg, _ := env["error"].(map[string]any)["message"].(string); msg != message {
-				t.Errorf("message %q, want the service's own %q", msg, message)
+			msg, _ := env["error"].(map[string]any)["message"].(string)
+			src, _ := env["error"].(map[string]any)["source"].(string)
+			switch {
+			case tc.ours:
+				if !strings.Contains(msg, tc.says) {
+					t.Errorf("message %q does not say %q", msg, tc.says)
+				}
+				if src != "client" {
+					t.Errorf("source %q, want client: this message is this client's", src)
+				}
+			default:
+				if msg != message {
+					t.Errorf("message %q, want the service's own %q", msg, message)
+				}
+				// The service's own words are attributed to the service.
+				if src != "router" {
+					t.Errorf("source %q, want router", src)
+				}
 			}
 			if tc.status == http.StatusTooManyRequests && env["retry_after_ms"] != float64(2000) {
 				t.Errorf("retry_after_ms %v, want 2000", env["retry_after_ms"])
@@ -556,4 +600,314 @@ func sameJSON(a, b any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
+}
+
+// The branches that no test reached: each can be broken without a failure
+// elsewhere, and each is about a key that exists when the caller thinks none
+// does, or the other way round.
+func TestTheMintsUncertainEndingsSayAKeyMayExist(t *testing.T) {
+	const mayExist = "a key may have been minted"
+	for _, tc := range []struct {
+		name string
+		// handler answers the POST; nil means the connection is closed
+		// before any answer, which is how an answer gets lost.
+		handler  func(w http.ResponseWriter, r *http.Request)
+		drop     bool
+		wantSays string
+		wantGone bool // nothing left at -out
+	}{
+		{name: "the answer was lost", drop: true, wantSays: mayExist, wantGone: true},
+		// reload_failed is the service's own "try again", so it gets no
+		// such note; any other 5xx may have stored a key.
+		{name: "a 502 reload_failed says nothing of the sort", wantSays: "", wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"error":"the reload did not take","code":"reload_failed"}`))
+			}},
+		{name: "a 500 after the request arrived", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"stored it, then fell over","code":"internal"}`))
+			}},
+		// A 4xx is a refusal before anything was stored: saying a key may
+		// exist would send someone looking for one that cannot be there.
+		{name: "a 400 says nothing of the sort", wantSays: "", wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"no","code":"invalid_request"}`))
+			}},
+		{name: "a 200, not a 201", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(mintBody("rk-7")))
+			}},
+		{name: "a 201 that is not JSON", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte("not json at all"))
+			}},
+		// A 201 with no key: minted, unusable, and its id is readable, so
+		// the refusal names the id to revoke.
+		{name: "a 201 with an empty key", wantSays: "jevlin run-keys revoke rk-9", wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"rk-9","key":"","as_of":"2026-03-01T00:00:00Z","active":true}`))
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := tc.handler
+			if tc.drop {
+				handler = func(w http.ResponseWriter, _ *http.Request) {
+					if h, ok := w.(http.Hijacker); ok {
+						c, _, err := h.Hijack()
+						if err == nil {
+							_ = c.Close()
+							return
+						}
+					}
+					panic(http.ErrAbortHandler)
+				}
+			}
+			_, cfg, _ := newFakeRouter(t, handler)
+			out := filepath.Join(t.TempDir(), "run.key")
+			code, stdout, errOut := runRunKeys(t, mintingEnv(), "mint", "-config", cfg, "-out", out,
+				"-as-of", "2026-03-01T00:00:00Z", "-expires-at", "2026-12-21T00:00:00Z", "-searches", "1")
+			if code == exitOK {
+				t.Fatalf("the mint succeeded and should not: %s", stdout)
+			}
+			if tc.wantSays == "" {
+				if strings.Contains(errOut, mayExist) {
+					t.Errorf("a refusal before anything was stored said a key may exist:\n%s", errOut)
+				}
+			} else if !strings.Contains(errOut, tc.wantSays) {
+				t.Errorf("stderr does not say %q:\n%s", tc.wantSays, errOut)
+			}
+			if _, err := os.Lstat(out); tc.wantGone && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the out file was left behind (%v); the next mint would refuse that path", err)
+			}
+			assertNoSecret(t, stdout, errOut)
+		})
+	}
+}
+
+// A revoke is done only when the service said so, of the key that was sent.
+// Three answers that parse as JSON and are not a revoke, and used to print
+// "revoked" and exit 0.
+func TestARevokeIsReportedOnlyWhenTheServiceConfirmedThisKey(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantOK     bool
+		says       string
+	}{
+		{name: "the id and revoked true", body: `{"id":"rk-1","revoked":true}`, wantOK: true},
+		{name: "revoked false", body: `{"id":"rk-1","revoked":false}`, says: "did not confirm the revoke"},
+		{name: "an empty answer", body: `{}`, says: "did not confirm the revoke"},
+		{name: "another key's id", body: `{"id":"rk-OTHER","revoked":true}`, says: "another key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			})
+			code, stdout, errOut := runRunKeys(t, mintingEnv(), "revoke", "-config", cfg, "rk-1")
+			if tc.wantOK {
+				if code != exitOK || !strings.Contains(stdout, "revoked rk-1") {
+					t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, errOut)
+				}
+				return
+			}
+			if code != exitServerErr {
+				t.Errorf("exit %d, want %d: %s %s", code, exitServerErr, stdout, errOut)
+			}
+			if strings.Contains(stdout, "revoked") {
+				t.Errorf("an unconfirmed revoke printed %q", stdout)
+			}
+			if !strings.Contains(errOut, tc.says) {
+				t.Errorf("stderr does not say %q:\n%s", tc.says, errOut)
+			}
+		})
+	}
+}
+
+// The automatic revoke after a failed write: whether it worked is said either
+// way, and a DELETE that fails or does not confirm must not read as done.
+func TestAFailedWriteSaysWhetherTheKeyCouldBeRevoked(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		says   string
+	}{
+		{name: "the revoke worked", status: http.StatusOK, body: `{"id":"rk-9","revoked":true}`, says: "revoked it"},
+		{name: "the revoke failed", status: http.StatusInternalServerError, body: `{"error":"no","code":"internal"}`,
+			says: "could not revoke it: revoke it by hand with jevlin run-keys revoke rk-9"},
+		{name: "a 2xx that does not confirm", status: http.StatusOK, body: `{"id":"rk-9","revoked":false}`,
+			says: "could not revoke it: revoke it by hand with jevlin run-keys revoke rk-9"},
+		{name: "a 2xx that is not JSON", status: http.StatusOK, body: `nope`,
+			says: "could not revoke it: revoke it by hand with jevlin run-keys revoke rk-9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+					return
+				}
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(mintBody("rk-9")))
+			})
+			restore := runKeyWriteSecret
+			runKeyWriteSecret = func(*os.File, string) error { return errors.New("the disk is full") }
+			t.Cleanup(func() { runKeyWriteSecret = restore })
+
+			out := filepath.Join(t.TempDir(), "run.key")
+			code, stdout, errOut := runRunKeys(t, mintingEnv(), "mint", "-config", cfg, "-out", out,
+				"-as-of", "2026-03-01T00:00:00Z", "-expires-at", "2026-12-21T00:00:00Z", "-searches", "1")
+			if code == exitOK {
+				t.Fatalf("a mint whose write failed succeeded: %s", stdout)
+			}
+			if !strings.Contains(errOut, tc.says) {
+				t.Errorf("stderr does not say %q:\n%s", tc.says, errOut)
+			}
+			if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the out file was left behind: %v", err)
+			}
+			assertNoSecret(t, stdout, errOut)
+		})
+	}
+}
+
+// In text mode the service's message used to reach the terminal raw: an
+// escape sequence in it was live, and a key-shaped string in it was printed
+// whole. A command that handles secrets cannot be less careful than -json.
+func TestTheServicesMessageIsBoundedAndRedactedInTextMode(t *testing.T) {
+	const hostile = "\x1b]2;owned\a\x1b[2J as_of rejected sr-SENTINELINMESSAGE-9c41ab77e2" // #nosec G101 -- a fictional sentinel in a fake service's message
+	for _, machine := range []bool{false, true} {
+		name := "text"
+		if machine {
+			name = "-json"
+		}
+		t.Run(name, func(t *testing.T) {
+			_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				b, err := json.Marshal(map[string]string{"error": hostile, "code": "invalid_request"})
+				if err != nil {
+					panic(err)
+				}
+				_, _ = w.Write(b)
+			})
+			args := []string{"list", "-config", cfg}
+			if machine {
+				args = append(args, "-json")
+			}
+			code, stdout, errOut := runRunKeys(t, mintingEnv(), args...)
+			if code != exitClientErr {
+				t.Fatalf("exit %d: %s %s", code, stdout, errOut)
+			}
+			both := stdout + errOut
+			if strings.Contains(both, "sr-SENTINELINMESSAGE-9c41ab77e2") {
+				t.Errorf("a key-shaped string in the service's message was printed whole:\n%q", both)
+			}
+			// In text mode the bytes must be gone. In the envelope JSON
+			// escapes them, which is what makes them inert there.
+			for _, b := range []string{"\x1b", "\a"} {
+				if strings.Contains(strings.TrimSuffix(both, "\n"), b) {
+					t.Errorf("a control byte from the service's message survived (%q):\n%q", b, both)
+				}
+			}
+			// The refusal is still the service's, and still says what it was.
+			if !strings.Contains(both, "as_of rejected") {
+				t.Errorf("the service's own words are gone:\n%q", both)
+			}
+		})
+	}
+}
+
+// A 429's wait is in the envelope; in text mode it was nowhere, while the
+// help tells people to wait it.
+func TestA429SaysHowLongToWaitInTextMode(t *testing.T) {
+	_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"too many mints","code":"rate_limited"}`))
+	})
+	code, _, errOut := runRunKeys(t, mintingEnv(), "list", "-config", cfg)
+	if code != exitClientErr {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(errOut, "retry in") {
+		t.Errorf("stderr does not say how long to wait:\n%s", errOut)
+	}
+}
+
+// list -json re-encodes each key through runKeyMeta, so a field missing from
+// that type is a field the envelope drops.
+func TestListKeepsRevokedAndLastUsed(t *testing.T) {
+	_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"run_keys":[{"id":"rk-1","as_of":"2026-03-01T00:00:00Z",` +
+			`"active":false,"revoked":true,"last_used":"2026-03-02T09:00:00Z"}]}`))
+	})
+	code, stdout, errOut := runRunKeys(t, mintingEnv(), "list", "-json", "-config", cfg)
+	if code != exitOK {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{`"revoked":true`, `"last_used":"2026-03-02T09:00:00Z"`} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the envelope dropped %s:\n%s", want, stdout)
+		}
+	}
+	// And in text, revoked and expired are two states, not one phrase.
+	code, stdout, errOut = runRunKeys(t, mintingEnv(), "list", "-config", cfg)
+	if code != exitOK {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(stdout, "rk-1  revoked") {
+		t.Errorf("a revoked key is not shown as revoked:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "revoked or expired") {
+		t.Errorf("the two states are still one phrase:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "last used    2026-03-02T09:00:00Z") {
+		t.Errorf("last used is not shown:\n%s", stdout)
+	}
+}
+
+// The line printed for pasting must survive a path with a space, and must
+// carry the caller's own cutoff rather than the service's echo of it.
+func TestThePasteLineIsQuotedAndUsesTheCallersCutoff(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a dir with spaces")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "run.key")
+	_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		// The service echoes a cutoff carrying shell syntax.
+		_, _ = w.Write([]byte(`{"id":"rk-1","key":"` + mintedSecret +
+			`","as_of":"$(touch /tmp/pwned);","active":true}`))
+	})
+	code, stdout, errOut := runRunKeys(t, mintingEnv(), "mint", "-config", cfg, "-out", out,
+		"-as-of", "2026-03-01T00:00:00Z", "-expires-at", "2026-12-21T00:00:00Z", "-searches", "1")
+	if code != exitOK {
+		t.Fatalf("exit %d: %s %s", code, stdout, errOut)
+	}
+	paste := ""
+	for _, l := range strings.Split(stdout, "\n") {
+		if strings.Contains(l, "jevlin search -as-of") {
+			paste = l
+		}
+	}
+	if paste == "" {
+		t.Fatalf("no paste line in:\n%s", stdout)
+	}
+	// The metadata block above shows the service's echo as a field, which is
+	// fine; the line made for pasting must not carry it.
+	if strings.Contains(paste, "$(touch") {
+		t.Errorf("the service's echo of the cutoff reached the paste line:\n%s", paste)
+	}
+	if !strings.Contains(stdout, "-as-of '2026-03-01T00:00:00Z'") {
+		t.Errorf("the paste line does not carry the caller's own cutoff, quoted:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "'"+out+"'") {
+		t.Errorf("the path is not quoted, so a space would break the line:\n%s", stdout)
+	}
+	assertNoSecret(t, stdout, errOut)
 }
