@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -225,6 +226,64 @@ func TestLimitsSendsTheStoredKeyOnlyToItsRouter(t *testing.T) {
 	code, out, _ := runLimits(t, map[string]string{"JEVLIN_CONFIG": cfg}, "-json", "-config", otherCfg)
 	if code != exitUsage || !strings.Contains(out, `"code":"`+keyOriginCode+`"`) || !strings.Contains(out, `"action":"fix_input"`) {
 		t.Errorf("limits was not refused: exit %d\n%s", code, out)
+	}
+	if n := otherConns(); n != 0 {
+		t.Fatalf("%d connection(s) reached a router the key does not belong to", n)
+	}
+}
+
+// assertNoOutFileLeft: a mint refused before anything was sent leaves nothing
+// at -out. The file is created owner-only before the request, so a refusal
+// that forgets to remove it makes the next mint refuse that path as an
+// existing file — the run cannot be repeated without a human deleting it.
+func assertNoOutFileLeft(t *testing.T, args []string) {
+	t.Helper()
+	for i, a := range args {
+		if a != "-out" || i+1 >= len(args) {
+			continue
+		}
+		if _, err := os.Lstat(args[i+1]); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a refused mint left %s behind (%v)", args[i+1], err)
+		}
+	}
+}
+
+// A minting key is held to its router like every other sender's: it mints
+// keys that spend the project's credit, so it must not be sent to an origin
+// it was never verified against — and no connection is opened to find out.
+func TestRunKeysSendsTheStoredKeyOnlyToItsRouter(t *testing.T) {
+	own, cfg, _ := newFakeRouter(t, nil)
+	other, otherConns := countingServer(t, nil)
+	otherCfg := sameStateOtherURL(t, cfg, own.srv.URL, other.URL)
+	storeKey(t, cfg, credentials{Router: origin(t, own.srv.URL)})
+	for _, args := range [][]string{
+		{"mint", "-out", filepath.Join(t.TempDir(), "run.key"), "-as-of", "2026-03-01T00:00:00Z",
+			"-expires-at", "2026-12-21T00:00:00Z", "-searches", "1"},
+		{"list"},
+		{"revoke", "rk-1"},
+	} {
+		full := append([]string{args[0], "-json", "-config", otherCfg}, args[1:]...)
+		code, out, _ := runRunKeys(t, map[string]string{"JEVLIN_CONFIG": cfg}, full...)
+		if code != exitUsage || !strings.Contains(out, `"code":"`+keyOriginCode+`"`) || !strings.Contains(out, `"action":"fix_input"`) {
+			t.Errorf("%v was not refused: exit %d\n%s", args, code, out)
+		}
+		assertNoOutFileLeft(t, args)
+	}
+	// And the same for a key given in the environment, which is the path
+	// envKeyRefusedFor guards: a minting key in a CI runner's environment
+	// must not be sent to a router named by someone else's config either.
+	for _, args := range [][]string{
+		{"mint", "-out", filepath.Join(t.TempDir(), "env.key"), "-as-of", "2026-03-01T00:00:00Z",
+			"-expires-at", "2026-12-21T00:00:00Z", "-searches", "1"},
+		{"list"},
+		{"revoke", "rk-1"},
+	} {
+		full := append([]string{args[0], "-json", "-config", otherCfg}, args[1:]...)
+		code, out, _ := runRunKeys(t, map[string]string{"JEVLIN_CONFIG": cfg, "JEVLIN_API_KEY": "sr-fictional-env-key"}, full...)
+		if code != exitUsage || !strings.Contains(out, `"code":"`+keyOriginCode+`"`) {
+			t.Errorf("%v with a key in the environment was not refused: exit %d\n%s", args, code, out)
+		}
+		assertNoOutFileLeft(t, args)
 	}
 	if n := otherConns(); n != 0 {
 		t.Fatalf("%d connection(s) reached a router the key does not belong to", n)

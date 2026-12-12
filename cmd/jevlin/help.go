@@ -40,6 +40,7 @@ check:
   status     what this installation has set up, and whether it is claimed
   doctor     checks in plain language, each saying what to do
   limits     this key's spend caps and today's spend
+  run-keys   mint, list and revoke a run's own pinned key
   version    print this binary's version
 
 examples:
@@ -55,7 +56,7 @@ Searches work as soon as setup (or connect) stores the key, before the claim.
 var helpCommands = []string{
 	"search", "fetch", "decide", "mcp",
 	"setup", "connect", "login", "agents", "upgrade", "uninstall",
-	"status", "doctor", "limits", "version",
+	"status", "doctor", "limits", "run-keys", "version",
 }
 
 // commandHelp is the help `jevlin help <name>` and `jevlin <name> -h` print.
@@ -89,6 +90,8 @@ func commandHelp(name string) (string, bool) {
 		return doctorUsage, true
 	case "limits":
 		return limitsUsage, true
+	case "run-keys":
+		return runKeysUsage, true
 	case "version":
 		return versionUsage, true
 	case "config":
@@ -368,6 +371,71 @@ flags:
 examples:
   jevlin limits
   jevlin limits -json
+`
+
+const runKeysUsage = `usage: jevlin run-keys mint -as-of time -expires-at time -out file
+                        [-searches n] [-reads n] [-spend-micros n]
+                        [-scopes search,read] [-group-id id] [-label text]
+                        [-json] [-config file]
+       jevlin run-keys list [-json] [-config file]
+       jevlin run-keys revoke [-json] [-config file] <id>
+
+A run key is pinned: every search or page read it makes is served at one
+cutoff, inside the budgets you set, until it expires. One key of the project
+mints it, which is the key this installation already holds — minting needs a
+key issued with the keys:mint scope, which no key holds by default, so
+JEVLIN_API_KEY="$(cat ./minting.key)" jevlin run-keys mint ... supplies one
+for a single command.
+
+Run keys are on the hosted service's beta only. Elsewhere all three routes
+answer 404 unknown_route, which is reported, not something a different input
+would fix.
+
+The minted key is shown once, by the service, and goes to the file named by
+-out and nowhere else. That file is created owner-only (0600) before the
+request is sent, is never an existing file or a symlink, and is removed
+again if the mint is refused. The key is never printed, never written to the
+stored credential, and never taken from a command line. On Windows the file
+has the access rules of the directory it is created in.
+
+Give it to one run through the environment, never in a command line:
+
+  JEVLIN_API_KEY="$(cat ./run.key)" \
+    jevlin search -as-of 2026-03-01T00:00:00Z <query words>
+
+mint flags:
+  -as-of time       required: the cutoff every call of this key is served at
+  -expires-at time  required: when the key stops working, at most 30 days
+                    ahead and no later than the minting key's own expiry
+  -out file         required: where the key is written, created 0600
+  -searches n       how many searches it may run
+  -reads n          how many page reads it may make
+  -spend-micros n   how much it may spend, in micro-dollars
+                    (at least one of the three is required, each 1 or more;
+                    a budget left out is bounded only by the others and by
+                    the project's limits — use -scopes to forbid a kind of
+                    call)
+  -scopes list      search, read, or both; unset, those the minting key holds
+  -group-id id      the rollout group this run belongs to
+  -label text       a name for the run, shown by list
+
+flags on all three:
+  -json         print one JSON envelope instead of the text
+  -config file  the config to read (jevlin help config)
+
+The service refuses with its own code: scope (a key without keys:mint),
+run_keys_limit (the project already holds the most it may), rate_limited
+(wait retry_after_ms), as_of_invalid and as_of_out_of_range, invalid_request,
+malformed_json, reload_failed (retry), unknown_route (the deployment does not
+serve run keys), run_key_not_found, run_key_not_revoked (its message names
+the id to revoke by hand) and pinned_key_dated_only (a run key cannot mint).
+
+examples:
+  jevlin run-keys mint -as-of 2026-03-01T00:00:00Z \
+    -expires-at 2026-12-21T00:00:00Z -searches 200 \
+    -spend-micros 2000000 -label "run 7" -out ./run.key
+  jevlin run-keys list
+  jevlin run-keys revoke rk-1
 `
 
 const versionUsage = `usage: jevlin version

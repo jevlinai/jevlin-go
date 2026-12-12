@@ -27,6 +27,37 @@ rewritten to match newer behaviour; the newer entry says what changed.
   key carries its own cutoff and the key is an opaque string here, so refusing locally would
   block the one case the drop exists for — the service answers `undated_requires_as_of` when
   there is no cutoff at all, and `undated_invalid` for a value it does not take.
+- **`jevlin run-keys mint | list | revoke`** makes a run its own pinned key: every search or
+  page read it makes is served at one cutoff, inside the budgets given (`-searches`, `-reads`,
+  `-spend-micros`, at least one, each `1` or more), until `-expires-at`. A budget **left out**
+  is bounded only by the other budgets and the project's own limits, which is what the service
+  reads an absent field as, and `-scopes` is how to forbid a kind of call; `0` is refused here,
+  since at the service it means *no budget of that kind* and would do the opposite of what
+  passing it looks like. Minting needs a key issued with the `keys:mint` scope, which no key
+  holds by default and which the key this installation already holds is therefore unlikely to
+  be: `JEVLIN_API_KEY=…` supplies one for a single command, held to this installation's router
+  as every other sender's key is. **The minted key goes to the file
+  named by `-out` and nowhere else**: the file is created owner-only before the request is
+  sent, so a secret is never read from the wire with nowhere safe to put it; it is removed
+  again if the mint is refused; a key the file could not take is revoked at once and its id is
+  printed either way. The key is never printed, never written to `credentials.json`, and
+  never accepted in a command line — an argument that looks like one is refused without being
+  echoed back — the flag package's own echo of a refused value is discarded, and the line this
+  command prints in its place is redacted. Give it to a run through the environment:
+  `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`; the line the mint prints
+  for pasting quotes both values for the shell.
+
+  **Run keys are on the hosted service's beta only.** Everywhere else all three routes answer
+  `404 unknown_route`, which is reported as `report` with a message saying so, not as something
+  a different input would fix. A failure after the request left — a timeout, a dropped
+  connection, a 201 that is not JSON or carries no key — says that a key may have been minted
+  and to check `run-keys list`, because its secret is lost but it holds a live slot until it
+  expires. A revoke is reported as done only when the service answered with the id that was
+  sent and `revoked: true`; anything else is an unexpected answer, exit 4. The service's own
+  diagnostics are bounded and redacted before they reach the terminal, as they already were in
+  the envelope, where they are now attributed to `router` rather than `client`. `list` keeps
+  the service's `revoked` and `last_used` fields, and shows revoked and expired as the two
+  states they are.
 - This change touches no provider adapter, so no adapter needs a live smoke for it.
 
 - **A refusal for a limit says what happened and what clears it.** `jevlin search`, `search --stdin`,
