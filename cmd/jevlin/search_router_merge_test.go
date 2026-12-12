@@ -359,6 +359,7 @@ func TestTheRouterCitationsFieldsAreDecided(t *testing.T) {
 	}{
 		{reflect.TypeFor[routerCitation](), []string{
 			"URL url", "Title title,omitempty", "Snippet snippet,omitempty", "Rank rank,omitempty", "Form form,omitempty",
+			"DateEvidence date_evidence,omitempty", "Published published,omitempty",
 		}, "machineCitation (machineResultOf)"},
 		{reflect.TypeFor[routerMergedPage](), []string{
 			"URL url", "ResultID result_id,omitempty", "SourceID source_id,omitempty",
@@ -366,6 +367,7 @@ func TestTheRouterCitationsFieldsAreDecided(t *testing.T) {
 			"Published published,omitempty", "Excerpt excerpt,omitempty", "Excerpts excerpts,omitempty",
 			"BestRank best_rank", "FoundBy found_by", "Groups groups,omitempty", "Exclusive exclusive,omitempty",
 			"Votes votes,omitempty", "MatchedTerms matched_terms,omitempty",
+			"DateEvidence date_evidence,omitempty",
 		}, "machineMergedPage (mergedOf)"},
 		{reflect.TypeFor[routerIndex](), []string{
 			"Provider provider", "Status status", "Results results,omitempty", "LatencyMS latency_ms,omitempty",
@@ -453,6 +455,14 @@ var routerKeysDecided = map[string]map[string]string{
 	"filters_applied.as_of": {
 		"cutoff":  "carried",
 		"dropped": "carried",
+		// The counts of contract 2026-12-21. They reach a caller through
+		// -format json, which prints the service's own bytes; carrying them
+		// in the envelope and the model text is a decision of its own and
+		// has not been made.
+		"published_before": "not carried: visible in -format json; the envelope's counts are undecided",
+		"same_day":         "not carried: visible in -format json; the envelope's counts are undecided",
+		"undated":          "not carried: visible in -format json; the envelope's counts are undecided",
+		"dropped_undated":  "not carried: visible in -format json; the envelope's counts are undecided",
 	},
 	"filters_applied.recency": {
 		"requested":       "carried",
@@ -482,6 +492,7 @@ var routerKeysDecided = map[string]map[string]string{
 		"exclusive":     "carried",
 		"votes":         "carried",
 		"matched_terms": "carried",
+		"date_evidence": "carried: a dated search's statement about the page's date",
 		"domain":        "not carried: it is url's host",
 		"score":         "not carried: the router calls it moving, and the list's order is its order",
 	},

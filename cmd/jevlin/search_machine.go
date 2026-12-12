@@ -62,6 +62,10 @@ const (
 	// one rule, whichever side refuses it; a local refusal still exits 2.
 	codeAsOfInvalid     = "as_of_invalid"
 	codeAsOfWithRecency = "as_of_with_recency"
+	// codeUndatedInvalid is the router's own code for an undated this
+	// client refuses before sending: a value that is not "keep" or "drop",
+	// or the field named twice. Same vocabulary either side of the wire.
+	codeUndatedInvalid = "undated_invalid"
 )
 
 // inputError is a local refusal with a stable machine code. It is a type
@@ -107,6 +111,11 @@ type machineSearchRequest struct {
 	// cache is "" (the router's default) or "refresh". A request that says
 	// "default" is the same as one that says nothing, and is sent as nothing.
 	cache string
+	// undated is a dated search's treatment of pages no provider dated:
+	// "keep" or "drop", as the service names them. nil when the request did
+	// not carry it, so the field is left out of the router's body and the
+	// service's own default (keep) applies.
+	undated *string
 	// asOf is the cutoff of a dated search, as the caller wrote it: the web
 	// as it was saved at or before then. nil for a live search, which is
 	// every request that leaves the field out.
@@ -139,6 +148,7 @@ type wireSearchRequest struct {
 	PageChars     json.RawMessage `json:"page_chars"`
 	Cache         json.RawMessage `json:"cache"`
 	AsOf          json.RawMessage `json:"as_of"`
+	Undated       json.RawMessage `json:"undated"`
 	Rollout       json.RawMessage `json:"rollout"`
 }
 
@@ -156,6 +166,9 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 		return machineSearchRequest{}, ierr
 	}
 	if ierr := refuseRepeatedAsOf(raw); ierr != nil {
+		return machineSearchRequest{}, ierr
+	}
+	if ierr := refuseRepeatedUndated(raw); ierr != nil {
 		return machineSearchRequest{}, ierr
 	}
 	if ierr := refuseRepeatedRollout(raw); ierr != nil {
@@ -270,6 +283,13 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 				`"as_of" and "recency" do not combine: a dated search returns the web as it was then, with no date window; send one or the other`)
 		}
 	}
+	if len(wire.Undated) > 0 {
+		undated, err := validateUndated(wire.Undated)
+		if err != nil {
+			return machineSearchRequest{}, err
+		}
+		req.undated = &undated
+	}
 	if len(wire.Rollout) > 0 {
 		tag, err := decodeRolloutTag(wire.Rollout)
 		if err != nil {
@@ -293,6 +313,40 @@ func refuseRepeatedAsOf(raw []byte) *inputError {
 		return inputErrorf(codeAsOfInvalid, `"as_of" is named more than once; send one cutoff`)
 	}
 	return nil
+}
+
+// refuseRepeatedUndated refuses a request that names undated more than once
+// at its top level, for the reason refuseRepeatedAsOf gives: the decoder
+// keeps the last of two keys, so a request asking for both treatments would
+// go out with one of them, chosen by position, and the answer would look
+// like an answer to what was asked.
+func refuseRepeatedUndated(raw []byte) *inputError {
+	if topLevelKeyCount(raw, "undated") > 1 {
+		return inputErrorf(codeUndatedInvalid, `"undated" is named more than once; send one treatment`)
+	}
+	return nil
+}
+
+// validateUndated takes a dated search's treatment of pages no provider
+// dated. "keep" or "drop", case included, as the service names them: one of
+// two values, so a typo is worth refusing here rather than after a round
+// trip. Whether the search has a cutoff is NOT checked, for the reason the
+// command line's own check gives: a pinned run key carries its own cutoff
+// and is opaque here, so the service answers that with
+// undated_requires_as_of.
+func validateUndated(raw json.RawMessage) (string, *inputError) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", inputErrorf(codeUndatedInvalid,
+			`"undated" must be a string, "keep" or "drop"`)
+	}
+	switch s {
+	case "keep", "drop":
+		return s, nil
+	default:
+		return "", inputErrorf(codeUndatedInvalid,
+			fmt.Sprintf(`"undated" must be "keep" or "drop", not %q`, oneLine(s, 40)))
+	}
 }
 
 // topLevelKeyCount is how many times raw, one JSON object, names key at its
@@ -888,6 +942,9 @@ type machineMergedPage struct {
 	// caller compares it with the question's time, and a reformatted date
 	// would be this client's claim rather than the provider's.
 	Published string `json:"published,omitempty"`
+	// DateEvidence is a dated search's statement about this page:
+	// published_before, same_day or undated. Absent on a live search.
+	DateEvidence string `json:"date_evidence,omitempty"`
 	// Snippet is the router's excerpt: since Jevlin-core #55 every
 	// provider's text for the page, joined; before it, the longest one.
 	Snippet string `json:"snippet,omitempty"`
@@ -1059,6 +1116,18 @@ type machineCitation struct {
 	URL     string `json:"url,omitempty"`
 	Title   string `json:"title,omitempty"`
 	Snippet string `json:"snippet,omitempty"`
+	// DateEvidence and Published are copied as the router sent them.
+	// DateEvidence (published_before, same_day or undated) comes from a
+	// dated search only and is absent on a live one; it is computed from
+	// the earliest date any index gave the page, which is the merged
+	// entry's Published, not this one's.
+	//
+	// Published is this listing's own date, the date the index that listed
+	// it gave, and the router sends it on live searches too where it has
+	// one. So a live full-view envelope can carry published on a citation,
+	// which it did not before this field existed.
+	DateEvidence string `json:"date_evidence,omitempty"`
+	Published    string `json:"published,omitempty"`
 }
 
 // machineResultOf is data, not presentation. Answers and snippets are
@@ -1144,7 +1213,10 @@ func machineResultOf(s routerSuccess, view string) *machineResult {
 			// pins routerCitation's fields, so one the router grows stops
 			// the build's tests until someone decides whether the machine
 			// contract carries it.
-			mc.Citations = append(mc.Citations, machineCitation{URL: cit.URL, Title: cit.Title, Snippet: cit.Snippet})
+			mc.Citations = append(mc.Citations, machineCitation{
+				URL: cit.URL, Title: cit.Title, Snippet: cit.Snippet,
+				DateEvidence: cit.DateEvidence, Published: cit.Published,
+			})
 		}
 		candidates = append(candidates, mc)
 	}
@@ -1171,14 +1243,15 @@ func mergedOf(r routerResponse, full bool) []machineMergedPage {
 	pages := make([]machineMergedPage, 0, len(*r.Merged))
 	for _, m := range *r.Merged {
 		page := machineMergedPage{
-			URL:       m.URL,
-			ResultID:  m.ResultID,
-			SourceID:  m.SourceID,
-			Title:     m.Title,
-			Published: m.Published,
-			Snippet:   m.Excerpt,
-			FoundBy:   []string{},
-			FoundIn:   []machineMergedPosition{},
+			URL:          m.URL,
+			ResultID:     m.ResultID,
+			SourceID:     m.SourceID,
+			Title:        m.Title,
+			Published:    m.Published,
+			DateEvidence: m.DateEvidence,
+			Snippet:      m.Excerpt,
+			FoundBy:      []string{},
+			FoundIn:      []machineMergedPosition{},
 			// The router's rank is 1-based and this envelope's has always
 			// been 0-based. A rank below 1 is not one the router writes;
 			// it is held at 0 rather than carried out as a negative.

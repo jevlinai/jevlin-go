@@ -1,0 +1,14 @@
+search 01a21938-3e6c-72aa-bb67-ae0754b80ef0  1 candidates
+as of 2026-03-01T12:00:00Z: the web as it was saved then; 2 results dropped for a publication date after it
+
+[perplexity-search] (chosen) retrieval
+  1. https://a.example/before — Before the cutoff
+     What was said before.
+  2. https://a.example/same-day-later — Later that day
+     Said the same day.
+  3. https://a.example/undated — Undated
+     No date given.
+
+providers: perplexity-search*  cost: $0.005
+
+--- stderr ---
