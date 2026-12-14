@@ -301,14 +301,37 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	// revoked. The service gives the remedy as an HTTP call; this command is
 	// the remedy.
 	if out.code == "run_key_not_revoked" {
-		// The service gives the remedy as an HTTP call; this command is the
-		// remedy. Its words are kept, bounded and redacted, since they name
-		// the key — so the composed sentence is this client's, not the
-		// service's alone.
-		out.err = errors.New(boundMessage(message.Error()) +
-			" — revoke it with jevlin run-keys revoke <the id above> (jevlin run-keys list shows it), then mint again")
+		out.err = withRevokeRemedy(message)
 	}
 	return out
+}
+
+// runKeyRevokeRemedy is what run_key_not_revoked asks of a person, given as
+// this command rather than as the HTTP call the service names.
+const runKeyRevokeRemedy = " — revoke it with jevlin run-keys revoke <the id above> (jevlin run-keys list shows it), then mint again"
+
+// withRevokeRemedy composes run_key_not_revoked's message: the service's
+// words, which name the key, then this command's remedy. The sentence is this
+// client's, so it is reported as the client's.
+//
+// The service's words stay wrapped as a routerErr rather than copied into a
+// plain error: a plain error is printed as written in text mode, and an
+// escape sequence in the service's text would then be live in the terminal.
+// Wrapped, failRunKeys sees remote text inside and cleans the whole.
+//
+// They are also cleaned and cut here, before the remedy is added, short
+// enough that the whole fits runKeyMessageCap. Both modes cut the whole at
+// that cap, and the remedy is the point of this message: a long refusal
+// must not push it off the end. The service's real sentence is about 280
+// bytes and fits whole.
+func withRevokeRemedy(message error) error {
+	remote, ok := message.(routerErr) //nolint:errorlint // built in runKeysSender.call, never wrapped
+	if !ok {
+		// No words from the service: "the router answered HTTP 500" is ours.
+		return fmt.Errorf("%w%s", message, runKeyRevokeRemedy)
+	}
+	room := runKeyMessageCap - len(runKeyRevokeRemedy) - len("…")
+	return fmt.Errorf("%w%s", routerErr{oneLine(boundMessage(remote.msg), room)}, runKeyRevokeRemedy)
 }
 
 // retryableAction says which actions mean "the same call may work later".

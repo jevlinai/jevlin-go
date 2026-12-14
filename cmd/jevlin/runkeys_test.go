@@ -821,6 +821,61 @@ func TestTheServicesMessageIsBoundedAndRedactedInTextMode(t *testing.T) {
 	}
 }
 
+// run_key_not_revoked is the one refusal whose message is composed: the
+// service's words, then this command's remedy. Composed into a plain error,
+// the service's words were printed raw in text mode, escapes live; and a
+// long refusal, cut at the cap as a whole, lost the remedy. In both modes and
+// for both messages: the control bytes are gone, the key-shaped string is
+// not printed whole, the service's words naming the key are kept, and the
+// remedy is always there.
+func TestRunKeyNotRevokedIsCleanedAndKeepsItsRemedy(t *testing.T) {
+	const hostile = "\x1b]2;owned\a\x1b[2J the run key rk-7 was stored sr-SENTINELINMESSAGE-9c41ab77e2" // #nosec G101 -- a fictional sentinel in a fake service's message
+	// Well past the 512-byte cap.
+	long := "the run key rk-7 was stored " + strings.Repeat("and could not be loaded ", 40)
+	for _, msg := range []struct{ name, text string }{{"hostile", hostile}, {"long", long}} {
+		for _, machine := range []bool{false, true} {
+			mode := "text"
+			if machine {
+				mode = "json"
+			}
+			t.Run(msg.name+"/"+mode, func(t *testing.T) {
+				_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusInternalServerError)
+					b, err := json.Marshal(map[string]string{"error": msg.text, "code": "run_key_not_revoked"})
+					if err != nil {
+						panic(err)
+					}
+					_, _ = w.Write(b)
+				})
+				args := []string{"mint", "-config", cfg, "-out", filepath.Join(t.TempDir(), "run.key"),
+					"-as-of", "2026-03-01T00:00:00Z", "-expires-at", "2026-12-21T00:00:00Z", "-searches", "1"}
+				if machine {
+					args = append(args, "-json")
+				}
+				code, stdout, errOut := runRunKeys(t, mintingEnv(), args...)
+				if code != exitServerErr {
+					t.Fatalf("exit %d: %s %s", code, stdout, errOut)
+				}
+				both := stdout + errOut
+				for _, b := range []string{"\x1b", "\a"} {
+					if strings.Contains(both, b) {
+						t.Errorf("a control byte from the service's message survived (%q):\n%q", b, both)
+					}
+				}
+				if strings.Contains(both, "sr-SENTINELINMESSAGE-9c41ab77e2") {
+					t.Errorf("a key-shaped string in the service's message was printed whole:\n%q", both)
+				}
+				if !strings.Contains(both, "the run key rk-7 was stored") {
+					t.Errorf("the service's words, which name the key, are gone:\n%q", both)
+				}
+				if !strings.Contains(both, "jevlin run-keys revoke") || !strings.Contains(both, "then mint again") {
+					t.Errorf("the remedy was cut off:\n%q", both)
+				}
+			})
+		}
+	}
+}
+
 // A 429's wait is in the envelope; in text mode it was nowhere, while the
 // help tells people to wait it.
 func TestA429SaysHowLongToWaitInTextMode(t *testing.T) {
