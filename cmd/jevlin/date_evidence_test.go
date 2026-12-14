@@ -87,8 +87,8 @@ func TestADatedSearchShowsEachResultsDateEvidence(t *testing.T) {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
 	for _, want := range []string{
-		"     date: published_before, published 2026-02-27T00:00:00Z",
-		"     date: same_day, published 2026-03-01T23:00:00Z",
+		"     date: published_before (listed as published 2026-02-27T00:00:00Z)",
+		"     date: same_day (listed as published 2026-03-01T23:00:00Z)",
 		"     date: undated",
 	} {
 		if !containsLine(out, want) {
@@ -171,7 +171,11 @@ func TestAnUnknownOrEmptyEvidenceValueIsHandledAsTheServiceSentIt(t *testing.T) 
 		name, evidence, published, want string
 	}{
 		{name: "a value from a later contract", evidence: "future_value", want: "     date: future_value"},
-		{name: "with a date too", evidence: "future_value", published: "2026-02-27T00:00:00Z", want: "     date: future_value, published 2026-02-27T00:00:00Z"},
+		{name: "with a date too", evidence: "future_value", published: "2026-02-27T00:00:00Z", want: "     date: future_value (listed as published 2026-02-27T00:00:00Z)"},
+		// The date is remote text as much as the evidence is, and nothing
+		// else sanitizes it on the way to a terminal.
+		{name: "a published date carrying an escape and a newline", evidence: "same_day", published: "2026\\u001b[31m\\nx",
+			want: "     date: same_day (listed as published " + oneLine("2026\u001b[31m\nx", renderProviderCap) + ")"},
 		// The expectation is oneLine's own answer, so the test pins the
 		// call and not a guess at what the sanitizer writes.
 		{name: "a value carrying an escape and a newline", evidence: "a\\u001b[31m\\nb", want: "     date: " + oneLine("a\u001b[31m\nb", renderProviderCap)},
@@ -221,6 +225,52 @@ func TestFormatJSONPrintsDateEvidenceVerbatim(t *testing.T) {
 	}
 	if strings.TrimRight(out, "\n") != strings.TrimRight(string(body), "\n") {
 		t.Errorf("-format json did not print the service's bytes:\n%s", out)
+	}
+}
+
+// A live search's citations carry no date_evidence, but the service does send
+// a citation's own published date on a live search where it has one, and the
+// full view copies it. So a live full-view envelope can carry a key it did
+// not carry before this field existed. That is the one change to a live
+// search's output, and the CHANGELOG says so; this holds it to that.
+func TestALiveFullViewCitationCarriesPublishedAndNoEvidence(t *testing.T) {
+	body := `{"request_id":"01a21939-fictional","query":"q","chosen":0,"candidates":[` +
+		`{"provider":"perplexity-search","kind":"retrieval","status":"ok","citations":[` +
+		`{"url":"https://a.example/one","title":"One","snippet":"text","rank":1,"published":"2026-02-27T00:00:00Z"}]}],` +
+		`"usage":{"cost_micros":5000}}`
+	_, cfg, root := newFakeRouter(t, okHandler(body))
+	code, out, errOut := runSearchStdin(t, fixedSearchOps(root), asOfEnv,
+		`{"version":1,"query":"q","view":"full"}`, "-config", cfg)
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	var env struct {
+		Result struct {
+			Candidates []struct {
+				Citations []struct {
+					Published    string `json:"published"`
+					DateEvidence string `json:"date_evidence"`
+				} `json:"citations"`
+			} `json:"candidates"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("the envelope did not decode: %v\n%s", err, out)
+	}
+	seen := 0
+	for _, c := range env.Result.Candidates {
+		for _, cit := range c.Citations {
+			seen++
+			if cit.Published != "2026-02-27T00:00:00Z" {
+				t.Errorf("a live full-view citation lost its published date: %q", cit.Published)
+			}
+			if cit.DateEvidence != "" {
+				t.Errorf("a live search carried date evidence: %q", cit.DateEvidence)
+			}
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("expected one citation in the full view, saw %d:\n%s", seen, out)
 	}
 }
 

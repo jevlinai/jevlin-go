@@ -298,6 +298,10 @@ type searchOutcome struct {
 	// carried them, or it refused the trace, and a router that old
 	// predates the forms as well.
 	FormsDropped bool
+	// SentUndated: the request body carried "undated". A service that does
+	// not know the field refuses the whole body as malformed_json, which
+	// names nothing, so the refusal gets one line saying which field it is.
+	SentUndated bool
 }
 
 func (o searchOutcome) ok() bool { return o.Fault == faultNone }
@@ -387,6 +391,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		pageChars = req.pageChars
 		cache = req.cache
 		asOf = req.asOf
+		undated = req.undated
 		rollout = req.rollout
 		// Two sources for one value: a --stdin request says "cache" itself.
 		if *fresh {
@@ -399,7 +404,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		}
 		if undatedFlag.given {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
-				"--undated is for the command line; a --stdin request carries \"undated\""))
+				"--undated is for the command line; a --stdin request carries \"undated\": \"keep\" or \"drop\""))
 		}
 		if rolloutQuestion.set || rolloutGroup.set || rolloutID.set {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
@@ -672,6 +677,15 @@ func renderSearchForHuman(out searchOutcome, format string, keySrc keySource, st
 	// none resolves to the compiled portal. A code this client does not know
 	// falls through to the lines below rather than a guess: the router's
 	// retry time on a 429 that carries Retry-After, the bare status otherwise.
+	// A service that does not serve undated yet refuses the whole body as
+	// an unknown field: 400 malformed_json, "request body is not valid JSON
+	// for this endpoint". Nothing in that names the field, so it reads as a
+	// bug in this client. The refusal is the service's own, and is passed on
+	// as it came; this adds the one thing it does not say.
+	if out.SentUndated && out.HTTPStatus == http.StatusBadRequest && out.HasRouterErr &&
+		out.RouterErr.Code == formsRefusedCode {
+		fmt.Fprintln(stderr, "\njevlin: this service does not take -undated yet; send the search without it")
+	}
 	if out.HasRouterErr {
 		if msg, ok := limitMessage(out.HTTPStatus, out.RouterErr.Code, out.RetryAfterMS, out.HasRetryAfter, out.Limits); ok {
 			fmt.Fprintf(stderr, "\njevlin: HTTP %d — %s\n", out.HTTPStatus, msg)
@@ -787,7 +801,7 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 	if call.Rollout != nil {
 		body["rollout"] = call.Rollout
 	}
-	out = searchOutcome{Traced: call.Trace != nil}
+	out = searchOutcome{Traced: call.Trace != nil, SentUndated: call.Undated != nil}
 	if out.Traced {
 		body["trace"] = call.Trace
 		// The router reads session identity in two places: trace.session_id
@@ -1372,9 +1386,14 @@ type routerCitation struct {
 	Form    int    `json:"form,omitempty"`
 	// DateEvidence is how sure a dated search is that the page predates the
 	// cutoff: published_before, same_day or undated. A live search carries
-	// none. Published is the earliest date any provider gave the page; the
-	// contract lists it for a merged entry, and a service sends it on a
-	// citation too, so it decodes as optional here.
+	// none; the evidence is computed from the earliest date any index gave
+	// the page, which is the merged entry's own Published.
+	//
+	// Published here is this listing's date: the date the index that listed
+	// it gave. The contract lists it for a merged entry, and a service sends
+	// it on a citation too, so it decodes as optional here — and on live
+	// searches as well, where the service gives one, so it is not a dated
+	// field.
 	DateEvidence string `json:"date_evidence,omitempty"`
 	Published    string `json:"published,omitempty"`
 }
