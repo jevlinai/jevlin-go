@@ -64,6 +64,8 @@ func dispatch(name string, args []string) int {
 		return cmdDoctor(args, os.Stdout, os.Stderr)
 	case "limits":
 		return cmdLimits(args, os.Stdout, os.Stderr, os.Getenv)
+	case "run-keys":
+		return cmdRunKeys(args, os.Stdout, os.Stderr, os.Getenv)
 	case "version", "-version", "--version":
 		fmt.Fprintln(os.Stdout, "jevlin", buildVersion())
 		return 0

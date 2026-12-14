@@ -22,6 +22,7 @@ check:
   status     what this installation has set up, and whether it is claimed
   doctor     checks in plain language, each saying what to do
   limits     this key's spend caps and today's spend
+  run-keys   mint, list and revoke a run's own pinned key
   version    print this binary's version
 
 examples:

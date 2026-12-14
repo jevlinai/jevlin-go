@@ -95,6 +95,8 @@ var classifiedFileCalls = map[fileCallSite]fileCallClass{
 	{"cmd/jevlin/connect.go", "readResumeStamp", "fsx.ReadRegular"}:                     {1, "root: the state dir's resume stamp, read without waiting and bounded"},
 	{"cmd/jevlin/connect.go", "writeResumeStamp", "fsx.WriteFileAtomic"}:                {1, "root: the state dir's resume stamp; fsx stages under an exclusive random name"},
 	{"cmd/jevlin/credentials.go", "cmdLogin", "os.Remove"}:                              {1, "outside: credentials.json, in the installation's own root"},
+	{"cmd/jevlin/runkeys.go", "mintOutFile", "os.OpenFile"}:                             {1, "outside: the path the user gave as -out, created exclusively (O_EXCL) and owner-only, so an existing file or a link there is refused rather than followed or overwritten; no directory is created"},
+	{"cmd/jevlin/runkeys.go", "runKeysMint", "os.Remove"}:                               {1, "outside: the one file mintOutFile just created at -out, removed when the mint was refused or its secret could not be written; never recursive, and never a name this command did not create"},
 	{"cmd/jevlin/search.go", "readTierSetting", "fsx.ReadRegularNoFollow"}:              {1, "outside: search-tier beside the config, in the installation's own root, as credentials.json; one no-follow open, bounded, and a word this client cannot name is not forwarded"},
 	{"cmd/jevlin/credentials.go", "readCredentials", "fsx.ReadRegularNoFollow"}:         {1, "outside, unless a layout nests the installation in a root (agents install refuses it): one no-follow open, mode checked on it"},
 	{"cmd/jevlin/credentials.go", "writeCredentials", "os.MkdirAll"}:                    {1, "outside: the installation's own root"},

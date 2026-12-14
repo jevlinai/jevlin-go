@@ -573,8 +573,12 @@ read about the behaviour, the line ends with a pointer to that section of `docs/
   file only on a foreground run under the installation's own config (`recordKeyBinding`: a
   recorded origin never changes); a file without them belongs to the installation's own config
   (`installationConfigPath`), never to a `-config` naming another file. search, limits, the
-  turn end and fetch hold `JEVLIN_API_KEY` to the installation's router the same way
-  (`envKeyRefusedFor`). Every
+  turn end, fetch and run-keys hold `JEVLIN_API_KEY` to the installation's router the same
+  way (`envKeyRefusedFor`); a minting key mints keys that spend the project's credit, so it
+  goes to no origin it was not verified against. A minted run key is the one secret this
+  client writes to a file the user names (`run-keys mint -out`, created `0600` with `O_EXCL`
+  before the request): it is never printed, never put in `credentials.json`, which holds the
+  user's own key, and never read from argv. Every
   Claude Code allow rule names a config, because `resolveEntry` always resolves one and
   `loadConfig` reads the installation's unwritten default path as defaults
   (`unwrittenDefaultConfig`); `binEntry.implicit` lets an install replace what an earlier

@@ -120,9 +120,13 @@ For evaluating or training a search agent, a search can be dated, the web as it 
 past instant (`as_of`, or `jevlin search --as-of`), and a search or a page read can be tagged
 with the rollout of the run it belongs to (`rollout` in a `search --stdin` or `fetch --stdin`
 request and on the MCP search and fetch tools, or `--rollout-question`, `--rollout-group` and
-`--rollout-id` on `jevlin search`); a tagged read is kept with no page content. See
-[reference, Dated search and dated reads](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#dated-search-and-dated-reads)
-and [Rollout tags](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#rollout-tags).
+`--rollout-id` on `jevlin search`); a tagged read is kept with no page content. A whole run can
+also have **its own pinned key**, so every call it makes is served at one cutoff and inside one
+set of budgets, without the cutoff being passed call by call: `jevlin run-keys mint`, on the
+hosted service's beta. See
+[reference, Dated search and dated reads](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#dated-search-and-dated-reads),
+[Rollout tags](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#rollout-tags)
+and `run-keys` in the [command table](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#commands).
 
 ## Which tier should I use?
 
