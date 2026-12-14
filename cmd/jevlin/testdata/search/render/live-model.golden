@@ -1,0 +1,14 @@
+search 01a03e86-fictional  session sess-9  2 candidates
+
+[fictional] (chosen) answer
+  answer: Ports number the endpoints.
+  1. https://b.test/2 — Two
+     second snippet
+
+[slow] retrieval
+  1. https://a.test/1 — One
+     first
+
+cost: $0
+
+--- stderr ---

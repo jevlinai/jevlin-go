@@ -180,7 +180,8 @@
         {
           "url": "https://arxiv.org/abs/2603.01234",
           "title": "Title of https://arxiv.org/abs/2603.01234",
-          "snippet": "What https://arxiv.org/abs/2603.01234 says about the question."
+          "snippet": "What https://arxiv.org/abs/2603.01234 says about the question.",
+          "published": "2026-03-04T00:00:00Z"
         },
         {
           "url": "https://aclanthology.org/2026.acl-long.42",

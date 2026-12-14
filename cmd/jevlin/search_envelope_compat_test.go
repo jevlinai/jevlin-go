@@ -30,6 +30,13 @@ var fullViewAdditions = map[string]bool{
 	"result.merged.[].source_id": true,
 	"result.filters_applied":     true,
 	"result.decision.build":      true,
+	// A dated search's statement about each result, and the date it rests
+	// on, which the service also sends on a citation. Both are absent from
+	// a live search's answer, so these paths appear only where the service
+	// sent the fields.
+	"result.candidates.[].citations.[].date_evidence": true,
+	"result.candidates.[].citations.[].published":     true,
+	"result.merged.[].date_evidence":                  true,
 }
 
 // captureRetired is the one key the capture carries that today's envelope

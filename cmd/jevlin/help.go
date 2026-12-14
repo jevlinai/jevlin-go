@@ -183,6 +183,9 @@ flags:
   -as-of time         a dated search: the web as it was saved at or before
                       this RFC 3339 time with a zone, up to 365 days back
                       (for example 2026-03-01T12:00:00Z)
+  -undated keep|drop  on a dated search: keep (the default) keeps pages no
+                      engine dated, drop removes them, so every page left
+                      has a known date on or before the cutoff's day
   -rollout-question id
   -rollout-group id
   -rollout-id id      tag the search with the rollout of a training or
@@ -219,6 +222,18 @@ dated search (as_of, or -as-of):
   as_of_invalid, as_of_out_of_range, as_of_conflict (with search_queries) and
   as_of_unsupported_for_selection (fix_input); as_of_requires_platform_key
   (check_access); as_of_rate_limited (429, retry after retry_after_ms).
+  Each result of a dated search also says how sure the service is that the
+  page predates the cutoff: date: published_before (a day before the
+  cutoff's day), same_day (the cutoff's day, so it may be after the cutoff
+  time) or undated (no engine gave it a date).
+  -undated drop asks for the undated pages to be left out. The value must be
+  keep or drop (refused here), but a search with -undated and no -as-of is
+  sent: a pinned run key carries its own cutoff and the key is opaque here,
+  so the service answers undated_requires_as_of if there is no cutoff at
+  all. Its other codes are undated_invalid and undated_conflict (fix_input).
+  A service that does not take undated yet refuses the whole body as
+  malformed_json, which names no field; one line on stderr says that is what
+  happened. A --stdin request carries "undated": "keep" or "drop" itself.
 
 rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   {"question_id": "...", "group_id": "..." (optional), "rollout_id": "..."},

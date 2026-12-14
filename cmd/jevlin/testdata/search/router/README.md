@@ -35,6 +35,12 @@ against the router's own output, not responses typed for them.
   form, and the router's own code at that commit renumbered the citations and re-derived the
   merged view. No router fixture has two forms yet.
 
+- `dated-search-evidence.json` is **hand-written to the service's contract of 2026-12-21, not
+  captured from a router**: it is `dated-search-merged.json` with each citation and each merged
+  page carrying its `date_evidence` (`published_before`, `same_day`, `undated`) and with the
+  `as_of` filter's four counts beside `dropped`. It exists because no router capture carries
+  those fields yet; replace it with a capture when one does.
+
 The router generates its fixtures with `SR_WRITE_CONTRACT_FIXTURES=1 go test ./internal/fanout
 -run TestContractFixtures` and pins them with its own `SHA256SUMS`. `SHA256SUMS` here pins
 these copies (`TestTheRouterFixturesAreTheOnesRecorded`), so a fixture changed by hand fails.
