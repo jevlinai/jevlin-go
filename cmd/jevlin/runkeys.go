@@ -289,12 +289,11 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 		out.exitCode, out.action = exitClientErr, actionFixInput
 	}
 	// A deployment that does not serve run keys answers all three routes
-	// 404 unknown_route. That is most release builds today — the hosted
-	// service offers run keys on its beta only — and no change to the input
+	// 404 unknown_route. That is a deployment that does not serve them, and no change to the input
 	// helps, so it is not fix_input and it says what it is.
 	if out.code == "unknown_route" {
 		out.action = actionReport
-		out.err = errors.New("this deployment does not serve run keys (the hosted service offers them on its beta only)")
+		out.err = errors.New("this deployment does not serve run keys (it is not turned on there)")
 	}
 	// The one refusal where a person must act: a key is stored, nobody holds
 	// its secret, and it takes one of the project's live slots until it is

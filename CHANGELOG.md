@@ -55,7 +55,7 @@ rewritten to match newer behaviour; the newer entry says what changed.
   `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`; the line the mint prints
   for pasting quotes both values for the shell.
 
-  **Run keys are on the hosted service's beta only.** Everywhere else all three routes answer
+  **A deployment that does not serve run keys** answers all three routes
   `404 unknown_route`, which is reported as `report` with a message saying so, not as something
   a different input would fix. A failure after the request left — a timeout, a dropped
   connection, a 201 that is not JSON or carries no key — says that a key may have been minted

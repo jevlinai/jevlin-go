@@ -535,8 +535,7 @@ func TestEveryRunKeyRefusalKeepsItsCodeAndClass(t *testing.T) {
 		{400, "invalid_request", actionFixInput, exitClientErr, false, false, ""},
 		{400, "malformed_json", actionFixInput, exitClientErr, false, false, ""},
 		{502, "reload_failed", actionRetry, exitServerErr, true, false, ""},
-		// Most deployments answer this, and no change to the input helps:
-		// run keys are on the hosted service's beta only.
+		// A deployment that does not serve run keys answers this; no change to the input helps.
 		{404, "unknown_route", actionReport, exitClientErr, false, true, "does not serve run keys"},
 		{409, "run_keys_limit", actionFixInput, exitClientErr, false, false, ""},
 		{404, "run_key_not_found", actionFixInput, exitClientErr, false, false, ""},

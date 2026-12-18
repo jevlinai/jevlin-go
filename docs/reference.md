@@ -22,7 +22,7 @@ says what is written into each agent.
 | `status` | `-json`, `-config file` | What this installation has and has not completed. |
 | `doctor` | `-json`, `-config file` | Whether this installation is ready to search, check by check ([Doctor's checks](#doctors-checks)). |
 | `limits` | `-json`, `-config file` | This key's daily, weekly and monthly spend caps and today's spend, ceiling and remainder, read from the router. Reading spends nothing; setting caps is not built yet. |
-| `run-keys` | `mint -as-of time -expires-at time -out file [-searches n] [-reads n] [-spend-micros n] [-scopes search,read] [-group-id id] [-label text]`, `list`, `revoke <id>`, each with `-json` and `-config file` | A run's own pinned key: every search or page read it makes is served at one cutoff, inside its budgets, until it expires. **The minted key goes to the file named by `-out` and nowhere else** — created owner-only (`0600`) before the request is sent, never an existing file or a symlink, removed again if the mint is refused, and never printed or stored in `credentials.json`. Give it to a run through the environment: `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`. At least one budget is required, each `1` or more; a budget **left out** is bounded only by the other budgets and the project's own limits, and `-scopes` is how to forbid a kind of call. `-expires-at` is at most 30 days ahead and no later than the minting key's own expiry. Minting needs a key issued with the `keys:mint` scope, which no key holds by default; `JEVLIN_API_KEY=… jevlin run-keys mint …` supplies one for a single command. **Run keys are on the hosted service's beta only** — elsewhere all three routes answer `404 unknown_route`, reported as `report`, not something a different input fixes. |
+| `run-keys` | `mint -as-of time -expires-at time -out file [-searches n] [-reads n] [-spend-micros n] [-scopes search,read] [-group-id id] [-label text]`, `list`, `revoke <id>`, each with `-json` and `-config file` | A run's own pinned key: every search or page read it makes is served at one cutoff, inside its budgets, until it expires. **The minted key goes to the file named by `-out` and nowhere else** — created owner-only (`0600`) before the request is sent, never an existing file or a symlink, removed again if the mint is refused, and never printed or stored in `credentials.json`. Give it to a run through the environment: `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`. At least one budget is required, each `1` or more; a budget **left out** is bounded only by the other budgets and the project's own limits, and `-scopes` is how to forbid a kind of call. `-expires-at` is at most 30 days ahead and no later than the minting key's own expiry. Minting needs a key issued with the `keys:mint` scope, which no key holds by default; `JEVLIN_API_KEY=… jevlin run-keys mint …` supplies one for a single command. **A deployment that does not serve run keys** answers all three routes `404 unknown_route`, reported as `report`, not something a different input fixes. |
 | `version`, `help` | `help <command>`, `help config` | The version (`dev` for a source build), and the help: `jevlin help` lists the commands, `jevlin help <command>` (or `jevlin <command> -h`) shows one command's usage, flags and examples, and `jevlin help config` says which config a command reads and what it holds. |
 | `hook`, `turn-end` | | Internal: what the agents' hooks run. |
 
@@ -60,8 +60,8 @@ are the router's, and change without a client release. What a search cost is in 
 | tier | what runs | results per arm | who may use it |
 |---|---|---|---|
 | `fast` | The indexes of a preset: `economy` (the default: `serper`, `parallel-fast`) or `standard` (`exa-lite`, `serper`, `parallel-fast`). | the router's default | every key |
-| `balanced` | Four core arms: `exa`, `brave`, `parallel-search`, `perplexity-search`. | the router's default | claimed agents |
-| `max` | All seven core arms: those four and `serper`, `telem`, `tinyfish`. | 15 | claimed agents |
+| `balanced` | Four arms: `exa`, `brave`, `parallel-search` and `keenable`. | the router's default | claimed agents |
+| `max` | The seven core arms: `exa`, `brave`, `parallel-search`, `perplexity-search`, `serper`, `telem`, `tinyfish`. `keenable` runs on `max` only when named. | 15 | claimed agents |
 
 `parallel-search` and `parallel-fast` return at most 10 results on every tier, and `tavily` and
 `tavily-advanced` at most 20. A tier is also a
@@ -77,10 +77,10 @@ agent's answer under about 20,000 characters; to read more of a page, the agent 
 apply (a person's search from the command line, for one): a 12-page merged list, 24 on `max`, and
 1,200 characters per page, 2,000 on `max`.
 
-The hosted service enables eleven providers: the seven core arms and four extended ones,
-`exa-lite`, `parallel-fast`, `tavily` (Tavily, basic search depth) and `tavily-advanced` (Tavily,
-advanced search depth). A request's `providers` may name any of the eleven on `balanced` or `max`;
-an extended arm then runs only because it was named. No tier or preset runs `tavily` or
+The hosted service enables twelve providers: the seven core arms and five extended ones,
+`exa-lite`, `parallel-fast`, `keenable`, `tavily` (Tavily, basic search depth) and `tavily-advanced` (Tavily,
+advanced search depth). A request's `providers` may name any of the twelve on `balanced` or `max`;
+an extended arm then runs only because it was named, except `keenable`, which `balanced` also runs. No tier or preset runs `tavily` or
 `tavily-advanced`, so they run only when named. Tavily gives no publication date, so a page only
 they found has no `published`. The two are one index group: a page both find counts as one group
 in `groups` and `votes`, not two. On `fast` the router refuses `providers`

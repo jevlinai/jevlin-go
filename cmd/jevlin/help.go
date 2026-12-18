@@ -390,8 +390,8 @@ key issued with the keys:mint scope, which no key holds by default, so
 JEVLIN_API_KEY="$(cat ./minting.key)" jevlin run-keys mint ... supplies one
 for a single command.
 
-Run keys are on the hosted service's beta only. Elsewhere all three routes
-answer 404 unknown_route, which is reported, not something a different input
+A deployment that does not serve run keys answers all three routes
+404 unknown_route, which is reported, not something a different input
 would fix.
 
 The minted key is shown once, by the service, and goes to the file named by
