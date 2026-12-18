@@ -189,6 +189,9 @@ flags:
   -undated keep|drop  on a dated search: keep (the default) keeps pages no
                       engine dated, drop removes them, so every page left
                       has a known date on or before the cutoff's day
+  -use use            on a dated search: what the pages are for, training
+                      (the default), evaluation or serving; a source's
+                      terms decide which uses it may serve
   -rollout-question id
   -rollout-group id
   -rollout-id id      tag the search with the rollout of a training or
@@ -237,6 +240,10 @@ dated search (as_of, or -as-of):
   A service that does not take undated yet refuses the whole body as
   malformed_json, which names no field; one line on stderr says that is what
   happened. A --stdin request carries "undated": "keep" or "drop" itself.
+  -use takes training, evaluation or serving, case included (refused here
+  otherwise). The service answers use_requires_as_of without a cutoff and
+  use_serving_in_rollout for serving with a rollout tag. A --stdin request
+  carries "use" itself.
 
 rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   {"question_id": "...", "group_id": "..." (optional), "rollout_id": "..."},

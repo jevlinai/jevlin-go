@@ -66,6 +66,9 @@ const (
 	// client refuses before sending: a value that is not "keep" or "drop",
 	// or the field named twice. Same vocabulary either side of the wire.
 	codeUndatedInvalid = "undated_invalid"
+	// codeUseInvalid is the router's own code for a use outside "training",
+	// "evaluation" and "serving" (openapi, SearchRequest.use).
+	codeUseInvalid = "use_invalid"
 )
 
 // inputError is a local refusal with a stable machine code. It is a type
@@ -116,6 +119,8 @@ type machineSearchRequest struct {
 	// not carry it, so the field is left out of the router's body and the
 	// service's own default (keep) applies.
 	undated *string
+	// use is what a dated search's pages are for, as the caller wrote it.
+	use *string
 	// asOf is the cutoff of a dated search, as the caller wrote it: the web
 	// as it was saved at or before then. nil for a live search, which is
 	// every request that leaves the field out.
@@ -149,6 +154,7 @@ type wireSearchRequest struct {
 	Cache         json.RawMessage `json:"cache"`
 	AsOf          json.RawMessage `json:"as_of"`
 	Undated       json.RawMessage `json:"undated"`
+	Use           json.RawMessage `json:"use"`
 	Rollout       json.RawMessage `json:"rollout"`
 }
 
@@ -282,6 +288,13 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 			return machineSearchRequest{}, inputErrorf(codeAsOfWithRecency,
 				`"as_of" and "recency" do not combine: a dated search returns the web as it was then, with no date window; send one or the other`)
 		}
+	}
+	if len(wire.Use) > 0 {
+		use, err := validateUse(wire.Use, topLevelKeyCount(raw, "use"))
+		if err != nil {
+			return machineSearchRequest{}, err
+		}
+		req.use = &use
 	}
 	if len(wire.Undated) > 0 {
 		undated, err := validateUndated(wire.Undated)
@@ -1498,4 +1511,28 @@ func failSearchSetup(stdout io.Writer, exitCode int, code, action string, err er
 	}
 	emitMachine(stdout, env)
 	return exitCode
+}
+
+// validUse is the router's closed vocabulary for "use", case included.
+func validUse(s string) bool {
+	return s == "training" || s == "evaluation" || s == "serving"
+}
+
+// validateUse mirrors the router's refusals for "use" (SearchRequest.use):
+// named once, a string, and one of training, evaluation or serving. Whether
+// the search is dated is not checked here: a pinned run key carries its own
+// cutoff, and the router answers use_requires_as_of.
+func validateUse(raw json.RawMessage, named int) (string, *inputError) {
+	if named > 1 {
+		return "", inputErrorf(codeUseInvalid, `"use" is named more than once; send one`)
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", inputErrorf(codeUseInvalid, `"use" must be a string: "training", "evaluation" or "serving"`)
+	}
+	if !validUse(s) {
+		return "", inputErrorf(codeUseInvalid,
+			fmt.Sprintf(`"use" must be "training", "evaluation" or "serving", not %q`, oneLine(s, 40)))
+	}
+	return s, nil
 }

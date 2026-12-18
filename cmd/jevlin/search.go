@@ -179,6 +179,10 @@ type searchCall struct {
 	// ("keep" or "drop", -undated), as the caller gave it, and goes out only
 	// when set. Without it the body is exactly what it was.
 	Undated *string
+	// Use is what the caller will do with a dated search's pages ("training",
+	// "evaluation" or "serving"; -use, or "use" in a --stdin request), as
+	// the caller gave it, and goes out only when set.
+	Use *string
 	// Rollout is the search's rollout tag (-rollout-question, -rollout-group
 	// and -rollout-id, or "rollout" in a --stdin request), exactly as the
 	// caller gave it, and goes out only when set.
@@ -210,7 +214,7 @@ func (f *givenString) Set(s string) error {
 // -config, -format and -timeout are not among them: they choose where the
 // request goes, how the answer is printed and how long to wait for it, and
 // as words they are common in searches about other programs' flags.
-var requestFlags = []string{"tier", "view", "fresh", "as-of", "undated", "rollout-question", "rollout-group", "rollout-id"}
+var requestFlags = []string{"tier", "view", "fresh", "as-of", "undated", "use", "rollout-question", "rollout-group", "rollout-id"}
 
 // requestFlagAmongWords is the flag of requestFlags one of the query words
 // names, with one dash or two and with or without "=value", as "-as-of", or
@@ -331,6 +335,8 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	fresh := fs.Bool("fresh", false, "run the search live instead of serving a result cached in the last 15 minutes; costs the same as any live search")
 	asOfFlag := &givenString{}
 	fs.Var(asOfFlag, "as-of", "a dated search: the web as it was saved at or before this RFC 3339 time with a zone, e.g. 2026-03-01T12:00:00Z")
+	useFlag := &givenString{}
+	fs.Var(useFlag, "use", "on a dated search: what the pages are for, training (the default), evaluation or serving; each source's terms allow some uses")
 	undatedFlag := &givenString{}
 	fs.Var(undatedFlag, "undated", "on a dated search: keep (the default) keeps pages with no publication date, drop removes them")
 	// The rollout tag's three ids, each given at most once: a second value
@@ -358,6 +364,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	var cache string
 	var asOf *string
 	var undated *string
+	var use *string
 	var rollout *rolloutTag
 	if machine {
 		// No positional query in machine mode: two sources for the same
@@ -392,6 +399,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		cache = req.cache
 		asOf = req.asOf
 		undated = req.undated
+		use = req.use
 		rollout = req.rollout
 		// Two sources for one value: a --stdin request says "cache" itself.
 		if *fresh {
@@ -405,6 +413,10 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		if undatedFlag.given {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--undated is for the command line; a --stdin request carries \"undated\": \"keep\" or \"drop\""))
+		}
+		if useFlag.given {
+			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+				"--use is for the command line; a --stdin request carries \"use\""))
 		}
 		if rolloutQuestion.set || rolloutGroup.set || rolloutID.set {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
@@ -440,6 +452,17 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 				fmt.Fprintf(stderr, "jevlin search: -undated must be keep or drop, not %q\n", oneLine(undatedFlag.value, 40))
 				return exitUsage
 			}
+		}
+		if useFlag.given {
+			// The router's closed vocabulary, case included: use_invalid for
+			// anything else. Whether the search is dated is the router's to
+			// say (use_requires_as_of): a pinned run key brings its own cutoff.
+			if !validUse(useFlag.value) {
+				fmt.Fprintf(stderr, "jevlin search: -use must be training, evaluation or serving, not %q\n", oneLine(useFlag.value, 40))
+				return exitUsage
+			}
+			v := useFlag.value
+			use = &v
 		}
 		tag, ierr := rolloutTagOfFlags(rolloutQuestion, rolloutGroup, rolloutID)
 		if ierr != nil {
@@ -585,6 +608,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		Cache:         cache,
 		AsOf:          asOf,
 		Undated:       undated,
+		Use:           use,
 		Rollout:       rollout,
 		FastSet:       fastSetFor(ctx, *tier, cfgSource, strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key, getenv),
 		Trace:         trace,
@@ -797,6 +821,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 	}
 	if call.Undated != nil {
 		body["undated"] = *call.Undated
+	}
+	if call.Use != nil {
+		body["use"] = *call.Use
 	}
 	if call.Rollout != nil {
 		body["rollout"] = call.Rollout

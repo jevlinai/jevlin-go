@@ -87,6 +87,9 @@ type machineFetchRequest struct {
 	// asOf is a dated read's cutoff, as the caller wrote it: each page as it
 	// was saved at or before then. nil for a live read.
 	asOf *string
+	// use is what a dated read's pages are for ("training", "evaluation" or
+	// "serving"), as the caller wrote it; nil when not given.
+	use *string
 	// rollout is the read's rollout tag, held to the search's rule by the
 	// search's own decoder (rollout.go), exactly as the caller gave it; nil
 	// for an untagged read.
@@ -100,6 +103,7 @@ type wireFetchRequest struct {
 	Offset   json.RawMessage `json:"offset"`
 	Query    json.RawMessage `json:"query"`
 	AsOf     json.RawMessage `json:"as_of"`
+	Use      json.RawMessage `json:"use"`
 	Rollout  json.RawMessage `json:"rollout"`
 }
 
@@ -162,6 +166,13 @@ func decodeMachineFetchRequest(r io.Reader) (machineFetchRequest, *inputError) {
 			return machineFetchRequest{}, ierr
 		}
 		req.asOf = &asOf
+	}
+	if len(wire.Use) > 0 {
+		use, ierr := validateUse(wire.Use, topLevelKeyCount(raw, "use"))
+		if ierr != nil {
+			return machineFetchRequest{}, ierr
+		}
+		req.use = &use
 	}
 	if len(wire.Rollout) > 0 {
 		tag, ierr := decodeRolloutTag(wire.Rollout)
@@ -309,6 +320,9 @@ func (r machineFetchRequest) body() map[string]any {
 	}
 	if r.asOf != nil {
 		body["as_of"] = *r.asOf
+	}
+	if r.use != nil {
+		body["use"] = *r.use
 	}
 	if r.rollout != nil {
 		body["rollout"] = r.rollout
@@ -585,7 +599,7 @@ flags:
 
 the request:
   pages (1 to 5, each a source_id from a search's result, or a url), and
-  optionally max_chars (1000 to 50000), offset, query, as_of and rollout.
+  optionally max_chars (1000 to 50000), offset, query, as_of, use and rollout.
   as_of, an RFC 3339 time with a zone, reads each page as it was saved at or
   before then; result.as_of echoes the cutoff. On such a read a page can come
   back failed with reason "blocked" (the site does not allow its saved copies
@@ -594,6 +608,8 @@ the request:
   refused here; the router refuses one it cannot serve (as_of_not_enabled,
   as_of_invalid, as_of_out_of_range, 429 as_of_rate_limited with
   retry_after_ms), with its own code and message.
+  use (training, evaluation or serving) says what a dated read's pages are
+  for; it needs as_of, and anything else is refused here as use_invalid.
 
 rollout tags (rollout):
   {"question_id": "...", "group_id": "..." (optional), "rollout_id": "..."},
