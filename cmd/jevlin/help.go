@@ -41,6 +41,9 @@ check:
   doctor     checks in plain language, each saying what to do
   limits     this key's spend caps and today's spend
   run-keys   mint, list and revoke a run's own pinned key
+  account    what the router knows about this key and its project
+  fast-sets  the fast presets the router offers, and the default
+  rollouts   a training run's summary, export and outcomes
   version    print this binary's version
 
 examples:
@@ -56,7 +59,7 @@ Searches work as soon as setup (or connect) stores the key, before the claim.
 var helpCommands = []string{
 	"search", "fetch", "decide", "mcp",
 	"setup", "connect", "login", "agents", "upgrade", "uninstall",
-	"status", "doctor", "limits", "run-keys", "version",
+	"status", "doctor", "limits", "run-keys", "account", "fast-sets", "rollouts", "version",
 }
 
 // commandHelp is the help `jevlin help <name>` and `jevlin <name> -h` print.
@@ -92,6 +95,12 @@ func commandHelp(name string) (string, bool) {
 		return limitsUsage, true
 	case "run-keys":
 		return runKeysUsage, true
+	case "account":
+		return accountUsage, true
+	case "fast-sets":
+		return fastSetsUsage, true
+	case "rollouts":
+		return rolloutsUsage, true
 	case "version":
 		return versionUsage, true
 	case "config":
@@ -381,6 +390,72 @@ flags:
 examples:
   jevlin limits
   jevlin limits -json
+`
+
+const accountUsage = `usage: jevlin account [-json] [-config file]
+
+Prints what the router knows about this key and its project: the key's id,
+label, scopes and expiry, the rate windows, today's spend against the daily
+ceiling, the caps, the retention posture, the tiers the key may request and
+the console URL. The credit balance is not here; the console shows it.
+Reading spends nothing. Needs a key with the read scope.
+
+flags:
+  -json         print one JSON envelope instead of the router's JSON
+  -config file  the config to read (jevlin help config)
+
+examples:
+  jevlin account
+  jevlin account -json
+`
+
+const fastSetsUsage = `usage: jevlin fast-sets [-json] [-config file]
+
+Prints the fast presets the router offers, in name order, each with its
+indexes and the router's estimate in micro-dollars for one search, and the
+default. A router that names none answers an empty list. Spends nothing.
+
+flags:
+  -json         print one JSON envelope instead of the router's JSON
+  -config file  the config to read (jevlin help config)
+
+examples:
+  jevlin fast-sets
+`
+
+const rolloutsUsage = `usage: jevlin rollouts summary [filters] [-json] [-config file]
+       jevlin rollouts export [filters] [-rollout-id id] [-config file]
+       jevlin rollouts outcome set -question-id id -rollout-id id
+                               -answer json -outcome json [-group-id id]
+                               [-reward n] [-resolved-at time]
+       jevlin rollouts outcome delete -question-id id [-rollout-id id]
+       jevlin rollouts outcome delete -group-id id
+
+Reads and writes what the router kept of the searches and page reads tagged
+with a rollout. summary counts searches and page reads, dated against live,
+cache hits and cost, per rollout, question and group. export prints one
+NDJSON line per rollout, then an end line with the cursor of the next page,
+exactly as the router sent it; it is not wrapped in an envelope.
+
+outcome set attaches the answer, the outcome and the reward, afterwards. A
+later write replaces the earlier one whole, so each write states every field.
+outcome delete removes your own outcomes: one rollout's, a question's, or a
+group's, and no other combination.
+
+filters (summary and export):
+  -question-id id  only rollouts of this question
+  -group-id id     only rollouts in this group
+  -since time      activity at or after this RFC 3339 time
+  -until time      activity before this RFC 3339 time
+  -limit n         rollouts per page
+  -cursor text     the next_cursor of the previous page
+  -run-key id      summary only: a run key's id, not its secret
+
+examples:
+  jevlin rollouts summary -group-id step-412
+  jevlin rollouts export -question-id q1 -limit 50
+  jevlin rollouts outcome set -question-id q1 -rollout-id r1 \
+    -answer '"yes"' -outcome '"yes"' -reward 1
 `
 
 const runKeysUsage = `usage: jevlin run-keys mint -as-of time -expires-at time -out file

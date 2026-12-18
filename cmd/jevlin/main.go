@@ -66,6 +66,12 @@ func dispatch(name string, args []string) int {
 		return cmdLimits(args, os.Stdout, os.Stderr, os.Getenv)
 	case "run-keys":
 		return cmdRunKeys(args, os.Stdout, os.Stderr, os.Getenv)
+	case "account":
+		return cmdAccount(args, os.Stdout, os.Stderr, os.Getenv)
+	case "fast-sets":
+		return cmdFastSets(args, os.Stdout, os.Stderr, os.Getenv)
+	case "rollouts":
+		return cmdRollouts(args, os.Stdout, os.Stderr, os.Getenv)
 	case "version", "-version", "--version":
 		fmt.Fprintln(os.Stdout, "jevlin", buildVersion())
 		return 0

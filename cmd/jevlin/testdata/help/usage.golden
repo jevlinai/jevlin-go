@@ -23,6 +23,9 @@ check:
   doctor     checks in plain language, each saying what to do
   limits     this key's spend caps and today's spend
   run-keys   mint, list and revoke a run's own pinned key
+  account    what the router knows about this key and its project
+  fast-sets  the fast presets the router offers, and the default
+  rollouts   a training run's summary, export and outcomes
   version    print this binary's version
 
 examples:

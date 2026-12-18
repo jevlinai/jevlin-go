@@ -291,7 +291,7 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	// A deployment that does not serve run keys answers all three routes
 	// 404 unknown_route. That is a deployment that does not serve them, and no change to the input
 	// helps, so it is not fix_input and it says what it is.
-	if out.code == "unknown_route" {
+	if out.code == "unknown_route" && strings.HasPrefix(path, "/v1/run-keys") {
 		out.action = actionReport
 		out.err = errors.New("this deployment does not serve run keys (it is not turned on there)")
 	}
@@ -346,6 +346,11 @@ type routerErr struct{ msg string }
 func (e routerErr) Error() string { return e.msg }
 
 func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, action string, retryAfter *int64, err error) int {
+	return failCmd("run-keys", stdout, stderr, machine, exitCode, code, action, retryAfter, err)
+}
+
+// failCmd is failRunKeys for any command that sends through runKeysSender.
+func failCmd(cmd string, stdout, stderr io.Writer, machine bool, exitCode int, code, action string, retryAfter *int64, err error) int {
 	// Three cases, and the difference matters. An error that *is* a routerErr
 	// is the service's sentence, attributed to it. One that *wraps* a
 	// routerErr is this client's sentence with the service's words inside it,
@@ -364,7 +369,7 @@ func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, act
 			msg = clientMessage(errors.New(boundMessage(err.Error())))
 		}
 		emitMachine(stdout, runKeysEnvelope{
-			machineHeader: newMachineHeader("run-keys", exitCode, code, retryableAction(action), action),
+			machineHeader: newMachineHeader(cmd, exitCode, code, retryableAction(action), action),
 			RetryAfterMS:  retryAfter,
 			Error:         msg,
 		})
@@ -384,10 +389,10 @@ func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, act
 	// A 429's wait is in the envelope; in text mode it was nowhere, while
 	// the help tells people to wait it.
 	if retryAfter != nil {
-		fmt.Fprintf(stderr, "jevlin run-keys: %s (retry in %s)\n", text, retryAfterWords(*retryAfter))
+		fmt.Fprintf(stderr, "jevlin %s: %s (retry in %s)\n", cmd, text, retryAfterWords(*retryAfter))
 		return exitCode
 	}
-	fmt.Fprintln(stderr, "jevlin run-keys:", text)
+	fmt.Fprintln(stderr, "jevlin "+cmd+":", text)
 	return exitCode
 }
 
