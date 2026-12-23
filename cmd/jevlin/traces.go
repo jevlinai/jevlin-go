@@ -107,7 +107,7 @@ func tracesGet(args []string, stdout, stderr io.Writer, machine bool, getenv fun
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
 			errors.New("a trace id is 1 to 128 characters of A-Z, a-z, 0-9, '_' and '-', and never a key"))
 	}
-	return tracesRead(*cfgPath, "/v1/traces/"+ids[0], machine, stdout, stderr, getenv)
+	return tracesRead(*cfgPath, "/v1/traces/"+url.PathEscape(ids[0]), machine, stdout, stderr, getenv)
 }
 
 func tracesRead(cfgPath, path string, machine bool, stdout, stderr io.Writer, getenv func(string) string) int {

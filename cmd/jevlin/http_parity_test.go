@@ -482,7 +482,7 @@ func TestAPrintedErrorHasNoQuery(t *testing.T) {
 	other := httptest.NewServer(http.NotFoundHandler())
 	defer other.Close()
 	away := func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound)
+		http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound) // #nosec G710 -- the off-origin redirect under test, to this test's own server
 	}
 	args := []string{"-view", "managed", "-rollout-handle", testHandle, "-cursor", "SENTINELCURSOR", "-question-id", "SENTINELQUESTION"}
 	for _, tc := range []struct {

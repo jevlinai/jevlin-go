@@ -273,7 +273,7 @@ func TestManagedCallsStayOnTheConfiguredOrigin(t *testing.T) {
 	}))
 	defer other.Close()
 	redirect := func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect) // #nosec G710 -- the off-origin redirect under test, to this test's own server
 	}
 	_, cfg, root := newFakeRouter(t, redirect)
 	if code, out, _ := runSearchStdin(t, fixedSearchOps(root), managedEnv, managedSearchRequest, "-config", cfg); code == exitOK {

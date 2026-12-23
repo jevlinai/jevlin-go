@@ -268,7 +268,7 @@ func (s runKeysSender) callLimited(method, path string, body []byte, headers htt
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, s.base+path, reader)
+	req, err := http.NewRequest(method, s.base+path, reader) // #nosec G704 -- the origin is the configured router; path is one of this client's own /v1/ routes, any id in it checked and any query encoded
 	if err != nil {
 		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
 	}
@@ -283,7 +283,7 @@ func (s runKeysSender) callLimited(method, path string, body []byte, headers htt
 	}
 	// The same client shape as every other sender of an sr- key: redirects
 	// are same-origin bounded, never net/http's follow-anywhere default.
-	resp, err := (&http.Client{Timeout: timeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req)
+	resp, err := (&http.Client{Timeout: timeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req) // #nosec G704 -- as above, and a redirect stays on that origin
 	if err != nil {
 		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
 	}
