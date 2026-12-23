@@ -4,12 +4,14 @@ package main
 // tool_id. Each test is held to what a loopback router receives.
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -97,8 +99,23 @@ func TestManagedSearchSendsOnlyTheContractsBody(t *testing.T) {
 }
 
 // The answers that license a second POST for a live search license none
-// here: the operation is sent once, as it was built.
+// here: the operation is sent once, as it was built. The last case hands
+// performSearch a trace beside the headers, which the command never does, so
+// that the retry itself is held too.
 func TestAManagedSearchIsSentOnce(t *testing.T) {
+	t.Run("even holding a trace", func(t *testing.T) {
+		fr, _, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"no","code":"trace_unsupported"}`))
+		})
+		out := performSearch(context.Background(), time.Now, searchCall{
+			Endpoint: fr.srv.URL + "/v1/search", Key: managedKey, Query: "q",
+			Trace: &traceEnvelope{V: traceVersion, SessionID: "s"}, Managed: &managedCall{testHandle, testToolID},
+		})
+		if len(fr.reqs) != 1 || out.Retried {
+			t.Errorf("%d requests, retried=%v", len(fr.reqs), out.Retried)
+		}
+	})
 	for _, code := range []string{"trace_unsupported", "malformed_json"} {
 		t.Run(code, func(t *testing.T) {
 			fr, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
