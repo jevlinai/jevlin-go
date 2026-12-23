@@ -17,7 +17,7 @@ rewritten to match newer behaviour; the newer entry says what changed.
   take `rollout_handle` and `tool_id` to call inside it, sending only the body the router takes
   for one and refusing anything else before it is sent; `rollouts outcome set -rollout-handle`
   closes it, and `rollouts summary` and `export` take `-view managed` and `-rollout-handle`. The
-  MCP `search` and `fetch` tools take the two fields, and now also `use`.
+  MCP `search` and `fetch` tools offer neither field, nor `use`, and refuse a call naming one.
 - **`jevlin traces list | get`** reads back the searches the router stored for the project, and
   **`jevlin feedback`** tells it what became of one search's results.
 - **`jevlin limits set`** changes the project's own daily, weekly and monthly spend caps, with a

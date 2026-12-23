@@ -1,7 +1,5 @@
 package main
 
-import "regexp"
-
 // The tools `jevlin mcp` lists, and their input schemas.
 //
 // Each schema describes the version-1 request its machine path accepts,
@@ -15,6 +13,12 @@ import "regexp"
 // The descriptions say what to do, not how the router works, and name no
 // tier and no price: the user's own tier applies when the agent leaves
 // "tier" out, which is what the agent is asked to do.
+
+// mcpWithheldFields are the fields of the --stdin search and fetch requests
+// these tools do not offer: what a run's pages are for and the two headers of
+// a managed rollout are set by whoever runs the run, not by the model calling
+// a tool. The schemas leave them out and callTool refuses a call naming one.
+var mcpWithheldFields = []string{"use", "rollout_handle", "tool_id"}
 
 type mcpTool struct {
 	Name        string         `json:"name"`
@@ -139,25 +143,9 @@ func searchInputSchema() map[string]any {
 			"undated": map[string]any{"type": "string", "enum": []string{"keep", "drop"},
 				"description": `Only with "as_of". "drop" removes pages no provider dated, which cannot be ` +
 					`shown to be from before the cutoff; "keep", the default, keeps them, labeled as undated.`},
-			"use":     useSchema(),
 			"rollout": rolloutSchema("search"),
-			"rollout_handle": managedProp(rolloutHandlePattern,
-				"Only in a managed rollout, with tool_id: the handle its create answered."),
-			"tool_id": managedProp(toolIDPattern,
-				"Only with rollout_handle: this operation's id, the same on every retry of it."),
 		},
 	}
-}
-
-// useSchema is "use" on the search and fetch tools.
-func useSchema() map[string]any {
-	return map[string]any{"type": "string", "enum": []string{"training", "evaluation", "serving"},
-		"description": `Only with "as_of": what the pages are for. Leave it out for the account's default.`}
-}
-
-// managedProp is one of the two fields of a managed rollout call.
-func managedProp(pattern *regexp.Regexp, desc string) map[string]any {
-	return map[string]any{"type": "string", "pattern": pattern.String(), "description": desc}
 }
 
 // rolloutSchema is the rollout tag the search and fetch tools take, the same
@@ -213,12 +201,7 @@ func fetchInputSchema() map[string]any {
 			"query":     stringProp("The fact you need; each page's text starts at the part that matches it."),
 			"as_of": stringProp("Optional. An RFC 3339 time with a zone: read each page as it was saved at or before then " +
 				"(up to 365 days back), the same cutoff as the search that found it."),
-			"use":     useSchema(),
 			"rollout": rolloutSchema("read"),
-			"rollout_handle": managedProp(rolloutHandlePattern,
-				"Only in a managed rollout, with tool_id: the handle its create answered."),
-			"tool_id": managedProp(toolIDPattern,
-				"Only with rollout_handle: this operation's id, the same on every retry of it."),
 		},
 	}
 }

@@ -485,7 +485,7 @@ closes its stdin. stdout carries nothing but protocol messages.
 
 | what | value |
 |---|---|
-| A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has exactly the request's fields. The `search` and `fetch` tools' `rollout` is the same object of `question_id`, `rollout_id` and an optional `group_id`, each with the [rollout tag](#rollout-tags)'s pattern, so a host that checks a schema refuses a tag of another shape before it calls. |
+| A tool's arguments | The `--stdin` request for that command; `version` may be left out. Each tool's input schema has the request's fields, less `use`, `rollout_handle` and `tool_id`, which the tools do not offer: a call naming one, in any case of its letters, is refused as `unknown_field` and nothing is sent. The `search` and `fetch` tools' `rollout` is the same object of `question_id`, `rollout_id` and an optional `group_id`, each with the [rollout tag](#rollout-tags)'s pattern, so a host that checks a schema refuses a tag of another shape before it calls. |
 | The answer | The envelope `--stdin` prints, as the result's one text item and, from protocol revision 2025-06-18 on, as `structuredContent` too. |
 | A refused request, or a call before setup or without a key | A tool result with `isError` set and that envelope's `code` and `action`. The server keeps running. |
 | A member named twice | Refused, never read as the last of the two: `name` or `arguments` twice in a `tools/call`, in any case or spelled with an escape, is invalid params (-32602), and `jsonrpc`, `id`, `method` or `params` twice in a request is an invalid request (-32600), answered with no id when the id is the one repeated. No tool runs. |
