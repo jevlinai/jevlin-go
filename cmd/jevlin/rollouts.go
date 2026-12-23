@@ -20,12 +20,21 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // exportMaxBody is the ceiling on one export page. A page grows until its
 // rollouts pass 32 MiB and one line holds up to 64 MiB, so it can approach 96
 // MiB. A variable so a test can lower it.
 var exportMaxBody int64 = 128 << 20
+
+// exportTimeout holds one export page from the request to its last byte. The
+// other calls' 30 seconds would need a page near 96 MiB to arrive at over 3
+// MiB a second. A variable so a test can lower it.
+var exportTimeout = 5 * time.Minute
+
+const exportSmallerPage = "export one rollout with -rollout-id, or ask for a smaller -limit"
 
 // jsonNumber is a number as JSON writes one. ParseFloat alone also reads hex,
 // underscores, infinity, NaN and a leading plus.
@@ -38,16 +47,31 @@ func flagGiven(fs *flag.FlagSet, name string) bool {
 	return given
 }
 
-// printable is body without the control characters a terminal acts on, newline
-// and tab kept. Valid JSON holds none of them raw, so a valid line is
-// unchanged. It reads bytes, not runes: a byte under 0x20 is never part of a
-// longer UTF-8 sequence, and no other byte is touched.
+// printable is NDJSON with nothing in it a terminal acts on, and every valid
+// line still the same JSON. What JSON allows raw inside a string and
+// unsafeForTerminal names (DEL, the C1 controls, bidi and invisible
+// characters) becomes its own \u escape, which means the same there. What no
+// valid line holds (another control character, a byte that is not UTF-8)
+// becomes U+FFFD: replaced and not dropped, so a broken line never reads as a
+// whole one. JSON's own white space is kept.
 func printable(body []byte) []byte {
 	out := make([]byte, 0, len(body))
-	for _, b := range body {
-		if b >= 0x20 || b == '\n' || b == '\t' {
-			out = append(out, b)
+	for i := 0; i < len(body); {
+		r, n := utf8.DecodeRune(body[i:])
+		switch {
+		case r == '\n' || r == '\t' || r == '\r':
+			out = append(out, body[i:i+n]...)
+		case r < 0x20 || r == utf8.RuneError:
+			out = utf8.AppendRune(out, utf8.RuneError)
+		case !unsafeForTerminal(r):
+			out = append(out, body[i:i+n]...)
+		case r > 0xffff:
+			hi, lo := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
 		}
+		i += n
 	}
 	return out
 }
@@ -203,7 +227,7 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 	group := fs.String("group-id", "", "only rollouts in this group")
 	since := fs.String("since", "", "only rollouts with activity at or after this RFC 3339 time")
 	until := fs.String("until", "", "only rollouts with activity before this RFC 3339 time")
-	limit := fs.Int("limit", 0, "rollouts per page; the router's default when 0")
+	limit := fs.Int("limit", 0, "rollouts per page; the router's default when left out")
 	cursor := fs.String("cursor", "", "the next_cursor of the previous page")
 	rollout := fs.String("rollout-id", "", "export only: only rollouts with this id")
 	runKey := fs.String("run-key", "", "summary only: the id of a run key (not its secret)")
@@ -274,13 +298,17 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 	if err != nil {
 		return failCmd(name, stdout, stderr, machine, exitCode, code, action, nil, err)
 	}
-	limitBytes := searchMaxBody
+	limitBytes, timeout := searchMaxBody, runKeysTimeout
 	if sub == "export" {
-		limitBytes = exportMaxBody
+		limitBytes, timeout = exportMaxBody, exportTimeout
 	}
-	reply := sender.callLimited(http.MethodGet, path, nil, nil, limitBytes)
-	if sub == "export" && errors.Is(reply.err, errBodyOversized) {
-		reply.err = errors.New("this export page is larger than this client reads: export one rollout with -rollout-id, or ask for a smaller -limit")
+	reply := sender.callLimited(http.MethodGet, path, nil, nil, limitBytes, timeout)
+	switch {
+	case sub != "export":
+	case errors.Is(reply.err, errBodyOversized):
+		reply.err = errors.New("this export page is larger than this client reads: " + exportSmallerPage)
+	case reply.timedOut:
+		reply.err = fmt.Errorf("this export page was still arriving after %s: %s", timeout, exportSmallerPage)
 	}
 	if reply.err != nil {
 		return failCmd(name, stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)

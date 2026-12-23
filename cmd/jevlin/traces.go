@@ -44,7 +44,7 @@ func tracesList(args []string, stdout, stderr io.Writer, machine bool, getenv fu
 	fs.SetOutput(io.Discard)
 	cfgPath := fs.String("config", "", "path to TOML config file")
 	fs.Bool("json", false, "emit one machine envelope")
-	limit := fs.Int("limit", 0, "traces on a page; the router's default when 0")
+	limit := fs.Int("limit", 0, "traces on a page; the router's default when left out")
 	before := fs.String("before", "", "the next_before of the previous page, or an RFC 3339 time")
 	since := fs.String("since", "", "only searches at or after this RFC 3339 time")
 	until := fs.String("until", "", "only searches before this RFC 3339 time")

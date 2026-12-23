@@ -649,6 +649,21 @@ func TestTheMintsUncertainEndingsSayAKeyMayExist(t *testing.T) {
 				}
 				_, _ = w.Write([]byte(`{"run_keys":[]}`))
 			}},
+		{name: "a redirect to a page that is not there", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/moved" {
+					http.Redirect(w, r, "/moved", http.StatusSeeOther)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"no such route","code":"unknown_route"}`))
+			}},
+		{name: "a 201 cut short", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "500")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"rk-7","key":"`))
+			}},
 		{name: "a 201 that is not JSON", wantSays: mayExist, wantGone: true,
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusCreated)

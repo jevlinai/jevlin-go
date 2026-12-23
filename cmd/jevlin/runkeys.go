@@ -28,6 +28,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -230,6 +231,7 @@ func withoutQueries(err error) error {
 // send the same request again.
 var retryable5xxCodes = map[string]bool{
 	"reload_failed": true, "rollout_rebuilding": true, "rollout_in_progress": true, "rollouts_store_failed": true,
+	"paused": true,
 }
 
 // runKeysReply is one answer from the service: its body, or the refusal
@@ -245,6 +247,8 @@ type runKeysReply struct {
 	// redirectedAway: a write was answered by another method's request, so
 	// status is not the write's.
 	redirectedAway bool
+	// timedOut: a read whose answer was still arriving when its time ran out.
+	timedOut bool
 }
 
 func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
@@ -254,11 +258,12 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 // callWith is call with the headers one route adds, set when headers is not
 // nil. They never replace the key's.
 func (s runKeysSender) callWith(method, path string, body []byte, headers http.Header) runKeysReply {
-	return s.callLimited(method, path, body, headers, searchMaxBody)
+	return s.callLimited(method, path, body, headers, searchMaxBody, runKeysTimeout)
 }
 
-// callLimited is callWith reading an answer of at most limit bytes.
-func (s runKeysSender) callLimited(method, path string, body []byte, headers http.Header, limit int64) runKeysReply {
+// callLimited is callWith reading an answer of at most limit bytes, the whole
+// exchange held to timeout.
+func (s runKeysSender) callLimited(method, path string, body []byte, headers http.Header, limit int64, timeout time.Duration) runKeysReply {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -278,7 +283,7 @@ func (s runKeysSender) callLimited(method, path string, body []byte, headers htt
 	}
 	// The same client shape as every other sender of an sr- key: redirects
 	// are same-origin bounded, never net/http's follow-anywhere default.
-	resp, err := (&http.Client{Timeout: runKeysTimeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req)
+	resp, err := (&http.Client{Timeout: timeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req)
 	if err != nil {
 		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
 	}
@@ -291,6 +296,13 @@ func (s runKeysSender) callLimited(method, path string, body []byte, headers htt
 				method, resp.Request.Method)}
 	}
 	raw, bodyErr := readBoundedBody(resp.Body, limit)
+	var slow net.Error
+	if method == http.MethodGet && errors.As(bodyErr, &slow) && slow.Timeout() {
+		// The time ran out, not the router's answer. Only for a read: a
+		// write whose answer was cut may have been made, and its caller
+		// says so.
+		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, timedOut: true, err: withoutQueries(bodyErr)}
+	}
 	if bodyErr != nil {
 		return runKeysReply{status: resp.StatusCode, exitCode: exitServerErr, code: "invalid_router_response", action: actionReport, err: bodyErr}
 	}
@@ -322,9 +334,10 @@ func (s runKeysSender) callLimited(method, path string, body []byte, headers htt
 		out.exitCode, out.action = exitClientErr, actionCheckAccess
 	case resp.StatusCode >= 500:
 		// A 5xx the service says to send again, by its code or by a
-		// Retry-After, is retried; every other 5xx is reported.
+		// Retry-After, is retried; every other 5xx is reported. Never
+		// run_key_not_revoked: another mint would leave another key.
 		out.exitCode, out.action = exitServerErr, actionReport
-		if retryable5xxCodes[out.code] || out.retryAfter != nil {
+		if retryable5xxCodes[out.code] || out.retryAfter != nil && out.code != "run_key_not_revoked" {
 			out.action = actionRetry
 		}
 	default:
@@ -579,11 +592,11 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 		remove()
 		// The request may have arrived and the answer been lost: no answer
 		// at all (a timeout, a connection dropped after the key was
-		// stored), a redirect followed as a read, or the service failing
-		// after it stored one. A 4xx is a
-		// refusal before anything was stored, and reload_failed is the
-		// service's own "try again", so neither gets the note.
-		if reply.status == 0 || reply.redirectedAway || (reply.status >= 500 && reply.code != "reload_failed") {
+		// stored), an acceptance cut short, a redirect followed as a read,
+		// or the service failing after it stored one. A 4xx is a refusal
+		// before anything was stored, and reload_failed is the service's
+		// own "try again", so neither gets the note.
+		if reply.status < 300 || reply.redirectedAway || (reply.status >= 500 && reply.code != "reload_failed") {
 			return failRunKeys(stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter,
 				fmt.Errorf("%w — %s", reply.err, mayHaveMinted))
 		}

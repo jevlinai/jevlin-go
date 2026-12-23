@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runTraces(t *testing.T, args ...string) (int, string, string) {
@@ -451,10 +452,12 @@ func TestA5xxIsRetriedByItsCodeOrItsRetryAfter(t *testing.T) {
 		{503, "rollout_in_progress", "5", actionRetry},
 		{503, "rollouts_store_failed", "", actionRetry},
 		{503, "rollouts_store_failed", "5", actionRetry},
-		{503, "paused", "5", actionRetry},
-		{503, "paused", "", actionReport},
-		{503, "paused", "soon", actionReport},
+		{503, "paused", "", actionRetry},
+		{503, "overloaded", "5", actionRetry},
+		{503, "overloaded", "soon", actionReport},
 		{500, "internal", "", actionReport},
+		// Another mint would leave another key nobody holds.
+		{500, "run_key_not_revoked", "3", actionReport},
 	} {
 		t.Run(tc.code+" "+tc.retryAfter, func(t *testing.T) {
 			_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -598,16 +601,54 @@ func TestAnEmptyExportIsNotAnExport(t *testing.T) {
 	}
 }
 
-// What export prints acts on no terminal, and a valid line is the router's.
-func TestExportDropsControlCharacters(t *testing.T) {
-	const valid = "{\"kind\":\"rollout\",\"q\":\"caf\u00e9 \\u001b\"}\n\t{\"kind\":\"end\"}\n"
-	_, cfg := recordingBody(t, 200, valid)
-	if _, out, _ := runRollouts(t, "export", "-config", cfg); out != valid {
-		t.Errorf("a valid page changed: %q", out)
+// Export prints the same JSON with nothing in it a terminal acts on, and a
+// broken line stays broken.
+func TestExportPrintsNothingATerminalActsOn(t *testing.T) {
+	export := func(page string) string {
+		_, cfg := recordingBody(t, 200, page)
+		_, out, _ := runRollouts(t, "export", "-config", cfg)
+		return out
 	}
-	_, cfg = recordingBody(t, 200, "a\x1b]0;title\ab\rc\x00d\te\n")
-	if _, out, _ := runRollouts(t, "export", "-config", cfg); out != "a]0;titlebcd\te\n" {
+	const plain = "{\"kind\":\"rollout\",\"q\":\"caf\u00e9 \\u001b \ufffd\"}\r\n\t{\"kind\": \r\"end\"}\n"
+	if out := export(plain); out != plain {
+		t.Errorf("a page with nothing unsafe in it changed: %q", out)
+	}
+	unsafe := "{\"q\":\"a\u009bb\x7fc\u202ed\u200be\U000e0041f\"}"
+	out := export(unsafe + "\n")
+	if out != `{"q":"a\u009bb\u007fc\u202ed\u200be\udb40\udc41f"}`+"\n" {
+		t.Errorf("printed %q", out)
+	}
+	var was, is map[string]string
+	if json.Unmarshal([]byte(unsafe), &was) != nil || json.Unmarshal([]byte(out), &is) != nil || was["q"] != is["q"] {
+		t.Errorf("the line no longer says the same: %q, was %q", is, was)
+	}
+	if out := export("{\"n\":1\x002}\n"); json.Valid([]byte(out)) || out != "{\"n\":1\ufffd2}\n" {
+		t.Errorf("a broken line reads as a whole one: %q", out)
+	}
+	if out := export("a\x1b]0;title\ab\x9bc\n"); out != "a\ufffd]0;title\ufffdb\ufffdc\n" {
 		t.Errorf("control characters printed: %q", out)
+	}
+}
+
+// A page still arriving when its time runs out is not the router's fault: it
+// can be asked for again, in smaller pieces. Export's time is its own.
+func TestASlowExportIsATimeoutThatSaysWhatHelps(t *testing.T) {
+	if exportTimeout <= runKeysTimeout {
+		t.Fatalf("export has %s, the small calls %s", exportTimeout, runKeysTimeout)
+	}
+	saved := exportTimeout
+	exportTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { exportTimeout = saved })
+	_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"kind":"rollout"}` + "\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	code, out, _ := runRollouts(t, "export", "-config", cfg, "-json")
+	env := decodeEnvelope(t, out)
+	if code != exitTransport || env["code"] != "transport_error" || env["action"] != actionRetry ||
+		!strings.Contains(out, "still arriving after 150ms") || !strings.Contains(out, "-rollout-id") {
+		t.Errorf("exit %d: %s", code, out)
 	}
 }
 
