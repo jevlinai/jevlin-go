@@ -137,9 +137,16 @@ func searchInputSchema() map[string]any {
 			"undated": map[string]any{"type": "string", "enum": []string{"keep", "drop"},
 				"description": `Only with "as_of". "drop" removes pages no provider dated, which cannot be ` +
 					`shown to be from before the cutoff; "keep", the default, keeps them, labeled as undated.`},
+			"use":     useSchema(),
 			"rollout": rolloutSchema("search"),
 		},
 	}
+}
+
+// useSchema is "use" on the search and fetch tools.
+func useSchema() map[string]any {
+	return map[string]any{"type": "string", "enum": []string{"training", "evaluation", "serving"},
+		"description": `Only with "as_of": what the pages are for. Leave it out for the account's default.`}
 }
 
 // rolloutSchema is the rollout tag the search and fetch tools take, the same
@@ -195,6 +202,7 @@ func fetchInputSchema() map[string]any {
 			"query":     stringProp("The fact you need; each page's text starts at the part that matches it."),
 			"as_of": stringProp("Optional. An RFC 3339 time with a zone: read each page as it was saved at or before then " +
 				"(up to 365 days back), the same cutoff as the search that found it."),
+			"use":     useSchema(),
 			"rollout": rolloutSchema("read"),
 		},
 	}
