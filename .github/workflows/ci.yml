@@ -22,6 +22,19 @@ jobs:
           package-manager-cache: false
       - run: go vet ./...
       - run: go test -count=1 ./...
+        if: runner.os != 'macOS'
+      # On macOS cmd/jevlin, run as one process, has grown past go test's 10-minute limit for
+      # a package. tools/testshard deals the ./cmd tests by name into three processes that
+      # run at once, together every test once, each with its own limit. The other packages
+      # run afterwards, so that pkg/redact's time bound is not measured under that load.
+      - name: go test ./cmd in three parts (macOS)
+        if: runner.os == 'macOS'
+        run: go run ./tools/testshard -all -n 3 ./cmd/...
+      - name: go test the other packages (macOS)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          all=$(go list ./...)
+          go test -count=1 $(echo "$all" | grep -v "^$(go list -m)/cmd/")
       - run: go build -trimpath -o /dev/null ./cmd/jevlin
         if: runner.os != 'Windows'
       - run: go build -trimpath -o NUL ./cmd/jevlin

@@ -38,9 +38,10 @@ unconvert, depguard, gofmt, goimports); `vuln` is govulncheck. `race` runs every
 detector, split by `tools/testshard` into `RACE_PARTS` processes at once, because cmd/jevlin's tests
 run one after another and are nearly all of its time; CI splits the same run into three jobs. There
 is no separate `test` stage: CI's test matrix runs every test without the race detector on all four
-systems, and that is where pkg/redact's tight linear-time bound is held. While a change is being
-made, and before each commit, `make quick RUN=<pattern> PKG=<packages>` vets, lints and runs only
-the named tests.
+systems, and that is where pkg/redact's tight linear-time bound is held (on macOS it runs `./cmd/...`
+through `tools/testshard` first and the other packages after). While a change is being made, and
+before each commit, `make quick RUN=<pattern> PKG=<packages>` vets, lints and runs only the named
+tests.
 
 ## Hard invariants — a change that violates one is wrong even if it compiles and every test passes
 1. **Fail-open around the search.** A failure in anything a search does beside answering — the
