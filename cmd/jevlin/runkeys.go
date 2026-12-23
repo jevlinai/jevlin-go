@@ -214,6 +214,12 @@ func newRunKeysSender(cfgPath string, getenv func(string) string) (runKeysSender
 	return runKeysSender{base: strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key: key}, exitOK, "", "", nil
 }
 
+// retryable5xxCodes are the service's 5xx codes whose documented answer is to
+// send the same request again.
+var retryable5xxCodes = map[string]bool{
+	"reload_failed": true, "rollout_rebuilding": true, "rollout_in_progress": true, "rollouts_store_failed": true,
+}
+
 // runKeysReply is one answer from the service: its body, or the refusal
 // already classified the way every other sender classifies one.
 type runKeysReply struct {
@@ -288,11 +294,11 @@ func (s runKeysSender) callWith(method, path string, body []byte, headers http.H
 	case resp.StatusCode == http.StatusForbidden:
 		out.exitCode, out.action = exitClientErr, actionCheckAccess
 	case resp.StatusCode >= 500:
-		// 502 reload_failed is the service's own "try again"; every other
-		// 5xx is reported.
-		out.exitCode, out.action = exitServerErr, actionRetry
-		if out.code != "reload_failed" {
-			out.action = actionReport
+		// A 5xx the service says to send again, by its code or by a
+		// Retry-After, is retried; every other 5xx is reported.
+		out.exitCode, out.action = exitServerErr, actionReport
+		if retryable5xxCodes[out.code] || out.retryAfter != nil {
+			out.action = actionRetry
 		}
 	default:
 		out.exitCode, out.action = exitClientErr, actionFixInput

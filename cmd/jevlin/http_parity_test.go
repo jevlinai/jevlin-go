@@ -374,7 +374,7 @@ func TestNewCommandsKeepTheRoutersRefusals(t *testing.T) {
 		{runRollouts, create, 2, 409, "rollout_conflict", exitClientErr, actionFixInput},
 		{runRollouts, create, 2, 429, "rollout_quota_exceeded", exitClientErr, actionRetry},
 		{runRollouts, del, 2, 404, "rollout_not_found", exitClientErr, actionFixInput},
-		{runRollouts, del, 2, 503, "rollout_rebuilding", exitServerErr, actionReport},
+		{runRollouts, del, 2, 503, "rollout_rebuilding", exitServerErr, actionRetry},
 	} {
 		t.Run(tc.args[0]+" "+tc.code, func(t *testing.T) {
 			_, cfg := recordingBody(t, tc.status, `{"error":"no","code":"`+tc.code+`"}`)
@@ -409,5 +409,43 @@ func TestAgentsAreNotToldOfLimitsSetOrTraces(t *testing.T) {
 				t.Errorf("%s names %q", name, banned)
 			}
 		}
+	}
+}
+
+// A 5xx is to be sent again when its code says so or the answer carries a
+// Retry-After that can be read; any other is reported.
+func TestA5xxIsRetriedByItsCodeOrItsRetryAfter(t *testing.T) {
+	for _, tc := range []struct {
+		status           int
+		code, retryAfter string
+		action           string
+	}{
+		{502, "reload_failed", "", actionRetry},
+		{502, "reload_failed", "1", actionRetry},
+		{503, "rollout_rebuilding", "", actionRetry},
+		{503, "rollout_rebuilding", "5", actionRetry},
+		{503, "rollout_in_progress", "", actionRetry},
+		{503, "rollout_in_progress", "5", actionRetry},
+		{503, "rollouts_store_failed", "", actionRetry},
+		{503, "rollouts_store_failed", "5", actionRetry},
+		{503, "paused", "5", actionRetry},
+		{503, "paused", "", actionReport},
+		{503, "paused", "soon", actionReport},
+		{500, "internal", "", actionReport},
+	} {
+		t.Run(tc.code+" "+tc.retryAfter, func(t *testing.T) {
+			_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"error":"no","code":"` + tc.code + `"}`))
+			})
+			code, out, _ := runRollouts(t, "summary", "-config", cfg, "-json")
+			env := decodeEnvelope(t, out)
+			if code != exitServerErr || env["action"] != tc.action || env["retryable"] != (tc.action == actionRetry) {
+				t.Errorf("exit %d, want %s: %s", code, tc.action, out)
+			}
+		})
 	}
 }
