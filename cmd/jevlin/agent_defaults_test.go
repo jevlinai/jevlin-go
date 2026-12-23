@@ -300,21 +300,30 @@ func TestAPresetThatCannotBeSentNeverBlocksTheSearch(t *testing.T) {
 	raw := readSearchTestdata(t, filepath.Join("router", "merged-view-success.merge-v2.json"))
 	for _, tc := range []struct {
 		name string
-		sets func(w http.ResponseWriter)
+		sets func(w http.ResponseWriter, r *http.Request)
 		sent any
 	}{
-		{"listed", func(w http.ResponseWriter) { _, _ = w.Write([]byte(realFastSets)) }, "economy"},
-		{"429", func(w http.ResponseWriter) { w.Header().Set("Retry-After", "5"); w.WriteHeader(429) }, nil},
-		{"500", func(w http.ResponseWriter) { w.WriteHeader(500) }, nil},
-		{"malformed", func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"sets":[{"name":`)) }, nil},
-		{"no presets", func(w http.ResponseWriter) { w.WriteHeader(404) }, nil},
-		{"empty list", func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"default":"economy","sets":[]}`)) }, nil},
-		{"hangs past the probe's deadline", func(w http.ResponseWriter) { time.Sleep(fastSetsProbeTimeout + time.Second) }, nil},
+		{"listed", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(realFastSets)) }, "economy"},
+		{"429", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Retry-After", "5"); w.WriteHeader(429) }, nil},
+		{"500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }, nil},
+		{"malformed", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"sets":[{"name":`)) }, nil},
+		{"no presets", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(404) }, nil},
+		{"empty list", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"default":"economy","sets":[]}`))
+		}, nil},
+		// Answers only when the client gives the request up. The timer is
+		// for a client that never does.
+		{"hangs past the probe's deadline", func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(fastSetsProbeTimeout + time.Second):
+			}
+		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fr, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/fast-sets" {
-					tc.sets(w)
+					tc.sets(w, r)
 					return
 				}
 				_, _ = w.Write(raw)
