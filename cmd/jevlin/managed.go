@@ -1,6 +1,6 @@
 package main
 
-// Managed rollout calls (reference §7.4): a search or a page read that names
+// Managed rollout calls: a search or a page read that names
 // a rollout's handle in the Jevlin-Rollout header and its own operation in
 // Jevlin-Tool-Id. The router takes only one body for each and refuses
 // anything else as invalid_request, so the body is held to it here: a field
