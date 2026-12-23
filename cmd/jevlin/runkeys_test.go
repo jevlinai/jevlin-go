@@ -639,6 +639,16 @@ func TestTheMintsUncertainEndingsSayAKeyMayExist(t *testing.T) {
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(mintBody("rk-7")))
 			}},
+		// Followed as a GET, whose answer is about something else: the key
+		// may have been stored before the redirect.
+		{name: "a redirect followed as a read", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/moved" {
+					http.Redirect(w, r, "/moved", http.StatusSeeOther)
+					return
+				}
+				_, _ = w.Write([]byte(`{"run_keys":[]}`))
+			}},
 		{name: "a 201 that is not JSON", wantSays: mayExist, wantGone: true,
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusCreated)

@@ -284,10 +284,10 @@ func (s runKeysSender) callLimited(method, path string, body []byte, headers htt
 	}
 	defer func() { _ = resp.Body.Close() }()
 	// A 301, 302 or 303 is followed as a GET, whose answer says nothing about
-	// the write that was asked for.
+	// the write that was asked for: it may have been made or not.
 	if method != http.MethodGet && resp.Request.Method != method {
 		return runKeysReply{status: resp.StatusCode, redirectedAway: true, exitCode: exitServerErr, code: "invalid_router_response",
-			action: actionReport, err: fmt.Errorf("the router redirected the %s and it was followed as a %s: the change was not made",
+			action: actionReport, err: fmt.Errorf("the router redirected the %s and it was followed as a %s: whether the change was made is not known",
 				method, resp.Request.Method)}
 	}
 	raw, bodyErr := readBoundedBody(resp.Body, limit)
@@ -579,10 +579,11 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 		remove()
 		// The request may have arrived and the answer been lost: no answer
 		// at all (a timeout, a connection dropped after the key was
-		// stored), or the service failing after it stored one. A 4xx is a
+		// stored), a redirect followed as a read, or the service failing
+		// after it stored one. A 4xx is a
 		// refusal before anything was stored, and reload_failed is the
 		// service's own "try again", so neither gets the note.
-		if reply.status == 0 || (reply.status >= 500 && reply.code != "reload_failed") {
+		if reply.status == 0 || reply.redirectedAway || (reply.status >= 500 && reply.code != "reload_failed") {
 			return failRunKeys(stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter,
 				fmt.Errorf("%w — %s", reply.err, mayHaveMinted))
 		}

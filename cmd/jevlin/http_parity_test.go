@@ -515,8 +515,8 @@ func TestAPrintedErrorHasNoQuery(t *testing.T) {
 	}
 }
 
-// A write a redirect turned into a GET was not made, whatever the GET
-// answered; one a redirect repeated as it was is made.
+// A write a redirect turned into a GET is not a success, whatever the GET
+// answered: nobody can say it was made. One repeated as it was is made.
 func TestAWriteFollowedAsAReadIsNotASuccess(t *testing.T) {
 	const caps = `{"limits":{"daily_micros":1},"today":{}}`
 	for _, tc := range []struct {
@@ -553,7 +553,7 @@ func TestAWriteFollowedAsAReadIsNotASuccess(t *testing.T) {
 					return
 				}
 				if code != exitServerErr || env["ok"] != false || env["code"] != "invalid_router_response" ||
-					env["action"] != actionReport || !strings.Contains(out, "the change was not made") {
+					env["action"] != actionReport || !strings.Contains(out, "whether the change was made is not known") {
 					t.Errorf("exit %d after %v: %s", code, methods, out)
 				}
 			})
