@@ -12,6 +12,23 @@ rewritten to match newer behaviour; the newer entry says what changed.
 
 ## Unreleased
 
+- **`jevlin account`** says what the router knows about this key and its project, and
+  **`jevlin fast-sets`** which fast presets it offers.
+- **`jevlin rollouts summary | export | outcome set | outcome delete`** reads what the router kept
+  of the searches and reads tagged with a rollout, and writes or removes their outcomes.
+- **`-use`** on `jevlin search`, and `use` in a `--stdin` search or read, says what a dated
+  request's pages are for: `training`, `evaluation` or `serving`.
+- **Managed rollouts.** `jevlin rollouts managed create | delete` makes and removes a rollout the
+  router runs, pinned to one cutoff and held to its budgets; `search --stdin` and `fetch --stdin`
+  take `rollout_handle` and `tool_id` to call inside it, sending only the body the router takes
+  for one and refusing anything else before it is sent; `rollouts outcome set -rollout-handle`
+  closes it, and `rollouts summary` and `export` take `-view managed` and `-rollout-handle`. The
+  MCP `search` and `fetch` tools offer neither field, nor `use`, and refuse a call naming one.
+- **`jevlin traces list | get`** reads back the searches the router stored for the project, and
+  **`jevlin feedback`** tells it what became of one search's results.
+- **`jevlin limits set`** changes the project's own daily, weekly and monthly spend caps, with a
+  key that has the `limits` scope. A window left out stays as it is, and `0` clears it. It is for
+  a person: no skill, agent guidance or MCP tool names it, nor `traces`.
 - **A dated search says what it knows about each result's date.** Every citation and merged page
   of a dated search carries the service's own statement — `published_before` (a day before the
   cutoff's day), `same_day` (the cutoff's day, which may be after the cutoff time) or `undated`
@@ -55,7 +72,7 @@ rewritten to match newer behaviour; the newer entry says what changed.
   `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`; the line the mint prints
   for pasting quotes both values for the shell.
 
-  **Run keys are on the hosted service's beta only.** Everywhere else all three routes answer
+  **A deployment that does not serve run keys** answers all three routes
   `404 unknown_route`, which is reported as `report` with a message saying so, not as something
   a different input would fix. A failure after the request left — a timeout, a dropped
   connection, a 201 that is not JSON or carries no key — says that a key may have been minted

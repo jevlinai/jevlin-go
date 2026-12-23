@@ -227,9 +227,9 @@ Every search carries a tier, which decides which engines the router asks. On the
   preset, asks two; `standard` asks three, for more coverage. `jevlin agents tier fast standard`
   (or `/jevlin tier standard`) picks one, and `jevlin agents tier status` lists the presets the
   router offers. It suits routine lookups, and it is the only tier an unclaimed agent may use.
-- **`balanced`** asks four of the seven core engines. Choose it when you want several independent
+- **`balanced`** asks Exa, Brave, Parallel and Keenable. Choose it when you want several independent
   sources, or when a fast search came back thin.
-- **`max`** asks all seven core engines, with more results from each. Choose it when agreement
+- **`max`** asks the seven core engines (Keenable only when named), with more results from each. Choose it when agreement
   between independent engines matters.
 
 On every tier an agent's search gets the same short excerpt of each page; when it needs more of a

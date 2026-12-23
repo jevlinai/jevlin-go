@@ -5,13 +5,12 @@ package main
 // skill file names what the answer holds; its shape, the caps nested under
 // "limits", is the router's contract, docs/router-contracts/limits.md.
 //
-// Read-only on purpose. The POST half (setting caps) waits on a wire
-// question the skill file leaves open — it says both that an omitted
-// window on POST means "no cap" and that POST is a partial update, and a
-// client built on the wrong reading silently rewrites a participant's
-// money controls. Reading spends nothing and works even when the account
-// is at its ceiling or out of credit, which is exactly when a participant
-// runs this.
+// Reading spends nothing and works even when the account is at its ceiling
+// or out of credit, which is exactly when a participant runs this.
+//
+// limits set is POST /v1/limits, a partial update: a window left out stays
+// as it is, and 0 clears its cap. It changes the project's money controls,
+// so it is for a person: no skill, agent guidance or MCP tool names it.
 //
 // The request carries the participant's sr- key to the router — the same
 // exposure as a search, so the same shape: the origin configured, never
@@ -27,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,6 +83,9 @@ func cmdLimits(args []string, stdout, stderr io.Writer, getenv func(string) stri
 	machine := jsonRequested(args)
 	if machine {
 		stderr = io.Discard
+	}
+	if len(args) > 0 && args[0] == "set" {
+		return limitsSet(args[1:], stdout, stderr, machine, getenv)
 	}
 	fs := newFlagSet("limits", stderr)
 	cfgPath := fs.String("config", "", "path to TOML config file")
@@ -205,6 +208,12 @@ func cmdLimits(args []string, stdout, stderr io.Writer, getenv func(string) stri
 		}
 	}
 
+	return showLimits(raw, machine, stdout, stderr)
+}
+
+// showLimits prints a caps answer, the router's answer to the read and to the
+// write alike.
+func showLimits(raw []byte, machine bool, stdout, stderr io.Writer) int {
 	var wire limitsWire
 	if err := json.Unmarshal(raw, &wire); err != nil {
 		if machine {
@@ -224,6 +233,78 @@ func cmdLimits(args []string, stdout, stderr io.Writer, getenv func(string) stri
 	}
 	printLimits(stdout, report)
 	return exitOK
+}
+
+// capFlag is one window's cap for limits set, remembering whether it was
+// given: 0 clears the cap, so it is not the flag's absence.
+type capFlag struct {
+	name  string
+	value int64
+	given bool
+}
+
+func (f *capFlag) String() string { return strconv.FormatInt(f.value, 10) }
+
+func (f *capFlag) Set(s string) error {
+	if f.given {
+		return fmt.Errorf("-%s may be given only once", f.name)
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	// No sign at all: ParseInt reads "-0" and "+5".
+	if err != nil || s[0] < '0' || s[0] > '9' {
+		return fmt.Errorf("-%s takes a whole number of micro-dollars, 0 or more", f.name)
+	}
+	f.value, f.given = n, true
+	return nil
+}
+
+func limitsSet(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
+	const name = "limits"
+	fs := newFlagSet("limits set", stderr)
+	fs.SetOutput(io.Discard)
+	cfgPath := fs.String("config", "", "path to TOML config file")
+	fs.Bool("json", false, "emit one machine envelope instead of the table")
+	windows := []struct {
+		field string
+		flag  *capFlag
+	}{
+		{"daily_micros", &capFlag{name: "daily-micros"}},
+		{"weekly_micros", &capFlag{name: "weekly-micros"}},
+		{"monthly_micros", &capFlag{name: "monthly-micros"}},
+	}
+	for _, w := range windows {
+		fs.Var(w.flag, w.flag.name, "the cap, in micro-dollars; 0 clears it")
+	}
+	if err := fs.Parse(args); err != nil {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, runKeysParseErr(err))
+	}
+	if fs.NArg() != 0 {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
+			errors.New("limits set takes no arguments"))
+	}
+	body := map[string]int64{}
+	for _, w := range windows {
+		if w.flag.given {
+			body[w.field] = w.flag.value
+		}
+	}
+	if len(body) == 0 {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
+			errors.New("limits set needs -daily-micros, -weekly-micros or -monthly-micros"))
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, err)
+	}
+	sender, exitCode, code, action, err := newRunKeysSender(*cfgPath, getenv)
+	if err != nil {
+		return failCmd(name, stdout, stderr, machine, exitCode, code, action, nil, err)
+	}
+	reply := sender.call(http.MethodPost, "/v1/limits", raw)
+	if reply.err != nil {
+		return failCmd(name, stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)
+	}
+	return showLimits(reply.body, machine, stdout, stderr)
 }
 
 func failLimits(stdout io.Writer, exitCode int, code, action string, err error) int {

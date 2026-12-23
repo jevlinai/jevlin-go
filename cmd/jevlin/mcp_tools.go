@@ -14,6 +14,12 @@ package main
 // tier and no price: the user's own tier applies when the agent leaves
 // "tier" out, which is what the agent is asked to do.
 
+// mcpWithheldFields are the fields of the --stdin search and fetch requests
+// these tools do not offer: what a run's pages are for and the two headers of
+// a managed rollout are set by whoever runs the run, not by the model calling
+// a tool. The schemas leave them out and callTool refuses a call naming one.
+var mcpWithheldFields = []string{"use", "rollout_handle", "tool_id"}
+
 type mcpTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`

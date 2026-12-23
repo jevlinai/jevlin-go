@@ -66,6 +66,9 @@ const (
 	// client refuses before sending: a value that is not "keep" or "drop",
 	// or the field named twice. Same vocabulary either side of the wire.
 	codeUndatedInvalid = "undated_invalid"
+	// codeUseInvalid is the router's own code for a use outside "training",
+	// "evaluation" and "serving" (openapi, SearchRequest.use).
+	codeUseInvalid = "use_invalid"
 )
 
 // inputError is a local refusal with a stable machine code. It is a type
@@ -116,6 +119,8 @@ type machineSearchRequest struct {
 	// not carry it, so the field is left out of the router's body and the
 	// service's own default (keep) applies.
 	undated *string
+	// use is what a dated search's pages are for, as the caller wrote it.
+	use *string
 	// asOf is the cutoff of a dated search, as the caller wrote it: the web
 	// as it was saved at or before then. nil for a live search, which is
 	// every request that leaves the field out.
@@ -123,6 +128,9 @@ type machineSearchRequest struct {
 	// rollout is the search's rollout tag, exactly as the caller gave it,
 	// and nil for an untagged search.
 	rollout *rolloutTag
+	// managed is a managed rollout call's two header values, and nil for
+	// every other search.
+	managed *managedCall
 }
 
 // wireSearchRequest is the decoded shape. Pointers distinguish an absent
@@ -149,7 +157,10 @@ type wireSearchRequest struct {
 	Cache         json.RawMessage `json:"cache"`
 	AsOf          json.RawMessage `json:"as_of"`
 	Undated       json.RawMessage `json:"undated"`
+	Use           json.RawMessage `json:"use"`
 	Rollout       json.RawMessage `json:"rollout"`
+	RolloutHandle json.RawMessage `json:"rollout_handle"`
+	ToolID        json.RawMessage `json:"tool_id"`
 }
 
 // decodeMachineSearchRequest reads exactly one v1 request from r.
@@ -283,6 +294,13 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 				`"as_of" and "recency" do not combine: a dated search returns the web as it was then, with no date window; send one or the other`)
 		}
 	}
+	if len(wire.Use) > 0 {
+		use, err := validateUse(wire.Use, topLevelKeyCount(raw, "use"))
+		if err != nil {
+			return machineSearchRequest{}, err
+		}
+		req.use = &use
+	}
 	if len(wire.Undated) > 0 {
 		undated, err := validateUndated(wire.Undated)
 		if err != nil {
@@ -296,6 +314,18 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 			return machineSearchRequest{}, err
 		}
 		req.rollout = tag
+	}
+	managed, ierr := decodeManagedCall(raw, wire.RolloutHandle, wire.ToolID)
+	if ierr != nil {
+		return machineSearchRequest{}, ierr
+	}
+	if managed != nil {
+		if ierr := managedSearchCheck(raw, req); ierr != nil {
+			return machineSearchRequest{}, ierr
+		}
+		// The body's fixed values, said whether or not the caller said them.
+		size := managedMaxResults
+		req.managed, req.maxResults = managed, &size
 	}
 	return req, nil
 }
@@ -1498,4 +1528,28 @@ func failSearchSetup(stdout io.Writer, exitCode int, code, action string, err er
 	}
 	emitMachine(stdout, env)
 	return exitCode
+}
+
+// validUse is the router's closed vocabulary for "use", case included.
+func validUse(s string) bool {
+	return s == "training" || s == "evaluation" || s == "serving"
+}
+
+// validateUse mirrors the router's refusals for "use" (SearchRequest.use):
+// named once, a string, and one of training, evaluation or serving. Whether
+// the search is dated is not checked here: a pinned run key carries its own
+// cutoff, and the router answers use_requires_as_of.
+func validateUse(raw json.RawMessage, named int) (string, *inputError) {
+	if named > 1 {
+		return "", inputErrorf(codeUseInvalid, `"use" is named more than once; send one`)
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", inputErrorf(codeUseInvalid, `"use" must be a string: "training", "evaluation" or "serving"`)
+	}
+	if !validUse(s) {
+		return "", inputErrorf(codeUseInvalid,
+			fmt.Sprintf(`"use" must be "training", "evaluation" or "serving", not %q`, oneLine(s, 40)))
+	}
+	return s, nil
 }

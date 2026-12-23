@@ -29,8 +29,8 @@ Both settings are the user's. Never change either on your own.
 
 A request without `tier` uses the user's tier, or the router's default when the user set none. The fast tier runs a
 preset the user picks, for example `economy` (two fast indexes) or `standard` (three, for more coverage);
-`jevlin agents tier status` lists them with the router's estimate. `balanced` asks several core engines; `max` asks
-every core engine, for more results from each. Both are for claimed agents. Never pick a tier or preset
+`jevlin agents tier status` lists them with the router's estimate. `balanced` asks Exa, Brave, Parallel and Keenable; `max` asks
+the seven core engines (Keenable only when named), for more results from each. Both are for claimed agents. Never pick a tier or preset
 yourself.
 
 `providers` restricts a search to named indexes. Send it only when the user asks for a specific index. It works only

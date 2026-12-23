@@ -179,11 +179,18 @@ type searchCall struct {
 	// ("keep" or "drop", -undated), as the caller gave it, and goes out only
 	// when set. Without it the body is exactly what it was.
 	Undated *string
+	// Use is what the caller will do with a dated search's pages ("training",
+	// "evaluation" or "serving"; -use, or "use" in a --stdin request), as
+	// the caller gave it, and goes out only when set.
+	Use *string
 	// Rollout is the search's rollout tag (-rollout-question, -rollout-group
 	// and -rollout-id, or "rollout" in a --stdin request), exactly as the
 	// caller gave it, and goes out only when set.
 	Rollout *rolloutTag
 	Trace   *traceEnvelope
+	// Managed is set for a call inside a managed rollout: its two headers,
+	// on a request that carries only that rollout's body.
+	Managed *managedCall
 }
 
 // givenString is a string flag that remembers whether it was given, so that
@@ -210,7 +217,7 @@ func (f *givenString) Set(s string) error {
 // -config, -format and -timeout are not among them: they choose where the
 // request goes, how the answer is printed and how long to wait for it, and
 // as words they are common in searches about other programs' flags.
-var requestFlags = []string{"tier", "view", "fresh", "as-of", "undated", "rollout-question", "rollout-group", "rollout-id"}
+var requestFlags = []string{"tier", "view", "fresh", "as-of", "undated", "use", "rollout-question", "rollout-group", "rollout-id"}
 
 // requestFlagAmongWords is the flag of requestFlags one of the query words
 // names, with one dash or two and with or without "=value", as "-as-of", or
@@ -331,6 +338,8 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	fresh := fs.Bool("fresh", false, "run the search live instead of serving a result cached in the last 15 minutes; costs the same as any live search")
 	asOfFlag := &givenString{}
 	fs.Var(asOfFlag, "as-of", "a dated search: the web as it was saved at or before this RFC 3339 time with a zone, e.g. 2026-03-01T12:00:00Z")
+	useFlag := &givenString{}
+	fs.Var(useFlag, "use", "on a dated search: what the pages are for, training (the default), evaluation or serving; each source's terms allow some uses")
 	undatedFlag := &givenString{}
 	fs.Var(undatedFlag, "undated", "on a dated search: keep (the default) keeps pages with no publication date, drop removes them")
 	// The rollout tag's three ids, each given at most once: a second value
@@ -358,7 +367,9 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	var cache string
 	var asOf *string
 	var undated *string
+	var use *string
 	var rollout *rolloutTag
+	var managed *managedCall
 	if machine {
 		// No positional query in machine mode: two sources for the same
 		// value is how a caller ends up sending one and escaping the
@@ -392,7 +403,9 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		cache = req.cache
 		asOf = req.asOf
 		undated = req.undated
+		use = req.use
 		rollout = req.rollout
+		managed = req.managed
 		// Two sources for one value: a --stdin request says "cache" itself.
 		if *fresh {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
@@ -406,9 +419,28 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--undated is for the command line; a --stdin request carries \"undated\": \"keep\" or \"drop\""))
 		}
+		if useFlag.given {
+			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+				"--use is for the command line; a --stdin request carries \"use\""))
+		}
 		if rolloutQuestion.set || rolloutGroup.set || rolloutID.set {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--rollout-question, --rollout-group and --rollout-id are for the command line; a --stdin request carries \"rollout\""))
+		}
+		if managed != nil {
+			// The flags --stdin reads as part of the search: neither may
+			// change a managed call's body, nor be dropped in silence.
+			if *tier != "" && *tier != managedTier {
+				return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+					"a managed search runs on tier balanced; leave --tier out"))
+			}
+			if *viewFlag == "merged" {
+				return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+					"a managed search asks for no merged view; leave --view out"))
+			}
+			// The answer has no merged list, so the envelope carries the
+			// candidates.
+			*tier, view = managedTier, "full"
 		}
 	} else {
 		if *fresh {
@@ -440,6 +472,17 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 				fmt.Fprintf(stderr, "jevlin search: -undated must be keep or drop, not %q\n", oneLine(undatedFlag.value, 40))
 				return exitUsage
 			}
+		}
+		if useFlag.given {
+			// The router's closed vocabulary, case included: use_invalid for
+			// anything else. Whether the search is dated is the router's to
+			// say (use_requires_as_of): a pinned run key brings its own cutoff.
+			if !validUse(useFlag.value) {
+				fmt.Fprintf(stderr, "jevlin search: -use must be training, evaluation or serving, not %q\n", oneLine(useFlag.value, 40))
+				return exitUsage
+			}
+			v := useFlag.value
+			use = &v
 		}
 		tag, ierr := rolloutTagOfFlags(rolloutQuestion, rolloutGroup, rolloutID)
 		if ierr != nil {
@@ -505,7 +548,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	if *tier == "" {
 		*tier = searchTierDefault(cfgSource, cfg.Search, getenv)
 	}
-	if machine {
+	if machine && managed == nil {
 		mergedLimit, pageChars = agentOutputDefaults(mergedLimit, maxChars, pageChars, searchQueries, *tier)
 	}
 	key, keySrc, err := resolveAPIKey(getenv, cfg.Search)
@@ -543,7 +586,12 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	ctx, cancel := searchDeadline(cancelOn, *timeout)
 	defer cancel()
 
-	trace, foreignBridge := searchTraceFailingOpen(ops, cfg.Search, cfg.Search.StateDir, getenv, stderr)
+	// A managed call carries no trace, so none is built and no lineage moves.
+	var trace *traceEnvelope
+	var foreignBridge bool
+	if managed == nil {
+		trace, foreignBridge = searchTraceFailingOpen(ops, cfg.Search, cfg.Search.StateDir, getenv, stderr)
+	}
 	if foreignBridge {
 		// Said on stderr, and only there. `-format json` prints the router's
 		// own bytes, so there is no envelope of ours to put it in without
@@ -564,7 +612,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	// "full"). The human form sends it only for -view merged, which is what
 	// that flag has always meant.
 	forwardView := ""
-	if view == "merged" || machine {
+	if view == "merged" || (machine && managed == nil) {
 		forwardView = "merged"
 	}
 	out := performSearch(ctx, ops.now, searchCall{
@@ -585,9 +633,11 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		Cache:         cache,
 		AsOf:          asOf,
 		Undated:       undated,
+		Use:           use,
 		Rollout:       rollout,
 		FastSet:       fastSetFor(ctx, *tier, cfgSource, strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key, getenv),
 		Trace:         trace,
+		Managed:       managed,
 	})
 	if out.Retried {
 		fmt.Fprintln(stderr, "jevlin search: the router answered "+traceUnsupportedCode+"; retrying once without the trace")
@@ -798,6 +848,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 	if call.Undated != nil {
 		body["undated"] = *call.Undated
 	}
+	if call.Use != nil {
+		body["use"] = *call.Use
+	}
 	if call.Rollout != nil {
 		body["rollout"] = call.Rollout
 	}
@@ -850,7 +903,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 		out.FormsDropped = true
 	}
 	switch {
-	case err != nil:
+	case err != nil || call.Managed != nil:
+		// A managed call is one operation under its tool id: it is never
+		// sent again in another shape.
 	case out.Traced && searchTraceUnsupported(attempt.Status, attempt.Raw, attempt.BodyErr):
 		// The session mirror goes with the trace: a router old enough to
 		// refuse the trace field predates the top-level session_id too,
@@ -962,6 +1017,9 @@ func routerClient() *http.Client {
 
 func postSearch(ctx context.Context, client *http.Client, call searchCall, body map[string]any) (routerAttempt, error) {
 	return postRouter(ctx, client, call.Endpoint, call.Key, body, func(req *http.Request) {
+		if call.Managed != nil {
+			call.Managed.setHeaders(req.Header)
+		}
 		if sid, ok := body["session_id"].(string); ok && sid != "" {
 			// Read off the body, not off call.Trace, so the header cannot
 			// outlive the field: the trace-compatibility retry deletes the

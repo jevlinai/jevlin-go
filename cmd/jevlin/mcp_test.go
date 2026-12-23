@@ -390,10 +390,15 @@ func TestTheToolSchemasAreTheMachineContract(t *testing.T) {
 			t.Errorf("%s's schema admits fields the machine path refuses", tool.Name)
 		}
 	}
-	if got, want := props(tools["search"]), tags(wireSearchRequest{}); !reflect.DeepEqual(got, want) {
+	// The tools offer every field of the request but the withheld ones, so a
+	// field the request gains fails here until somebody decides which it is.
+	offered := func(v any) []string {
+		return slices.DeleteFunc(tags(v), func(name string) bool { return slices.Contains(mcpWithheldFields, name) })
+	}
+	if got, want := props(tools["search"]), offered(wireSearchRequest{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("search's schema has %v, the request %v", got, want)
 	}
-	if got, want := props(tools["fetch"]), tags(wireFetchRequest{}); !reflect.DeepEqual(got, want) {
+	if got, want := props(tools["fetch"]), offered(wireFetchRequest{}); !reflect.DeepEqual(got, want) {
 		t.Errorf("fetch's schema has %v, the request %v", got, want)
 	}
 	page := tools["fetch"]["properties"].(map[string]any)["pages"].(map[string]any)["items"].(map[string]any)
@@ -895,4 +900,41 @@ func TestAMemberNamedTwiceIsRefusedBeforeAnyToolRuns(t *testing.T) {
 			t.Errorf("body %s lost the tag", body)
 		}
 	})
+}
+
+// A call naming a withheld field is refused before the machine path, in any
+// case of its letters, and nothing is sent. Each call is otherwise one the
+// machine path could send.
+func TestWithheldFieldsAreRefusedByTheTools(t *testing.T) {
+	values := map[string]string{"use": "training", "rollout_handle": testHandle, "tool_id": testToolID}
+	requests := map[string]string{
+		"search": `"query":"q","providers":["keenable"],"as_of":"2026-03-01T12:00:00Z"`,
+		"fetch":  `"pages":[{"url":"https://a.test/1"}],"as_of":"2026-03-01T12:00:00Z"`,
+	}
+	if len(mcpWithheldFields) != len(values) {
+		t.Fatalf("the withheld fields are %v; give each a value here", mcpWithheldFields)
+	}
+	for tool, request := range requests {
+		for _, field := range mcpWithheldFields {
+			mixed := strings.ToUpper(field[:1]) + field[1:]
+			for _, spelled := range []string{field, mixed, strings.ToUpper(field)} {
+				t.Run(tool+" "+spelled, func(t *testing.T) {
+					fr, cfg, _ := newFakeRouter(t, okHandler(routerBody))
+					args := `{` + request + `,"` + spelled + `":"` + values[field] + `"}`
+					_, msgs, _ := runMCP(t, map[string]string{"JEVLIN_API_KEY": "sr-fictional-key"},
+						[]string{mcpInitialize, toolCall(2, tool, args)}, "-config", cfg)
+					env, isError := toolEnvelope(t, msgs[1])
+					e, _ := env["error"].(map[string]any)
+					msg, _ := e["message"].(string)
+					if !isError || env["command"] != tool || env["code"] != "unknown_field" || env["action"] != actionFixInput ||
+						!strings.Contains(msg, `does not take "`+field+`"`) {
+						t.Errorf("answer %v", env)
+					}
+					if len(fr.reqs) != 0 {
+						t.Errorf("%d requests were sent", len(fr.reqs))
+					}
+				})
+			}
+		}
+	}
 }

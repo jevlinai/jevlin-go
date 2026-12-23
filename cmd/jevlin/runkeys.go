@@ -28,10 +28,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -214,6 +216,24 @@ func newRunKeysSender(cfgPath string, getenv func(string) string) (runKeysSender
 	return runKeysSender{base: strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key: key}, exitOK, "", "", nil
 }
 
+// urlQuery is a URL's query as it sits in an error's text.
+var urlQuery = regexp.MustCompile(`\?[^\s"']*`)
+
+// withoutQueries is err for printing, with the query of every URL in it left
+// out: a transport or redirect error quotes the URL it was about, and a query
+// holds what the caller asked about, such as a rollout's handle, a cursor or a
+// question's id.
+func withoutQueries(err error) error {
+	return errors.New(urlQuery.ReplaceAllString(err.Error(), ""))
+}
+
+// retryable5xxCodes are the service's 5xx codes whose documented answer is to
+// send the same request again.
+var retryable5xxCodes = map[string]bool{
+	"reload_failed": true, "rollout_rebuilding": true, "rollout_in_progress": true, "rollouts_store_failed": true,
+	"paused": true,
+}
+
 // runKeysReply is one answer from the service: its body, or the refusal
 // already classified the way every other sender classifies one.
 type runKeysReply struct {
@@ -224,16 +244,36 @@ type runKeysReply struct {
 	exitCode   int
 	retryAfter *int64
 	err        error
+	// redirectedAway: a write was answered by another method's request, so
+	// status is not the write's.
+	redirectedAway bool
+	// timedOut: a read whose answer was still arriving when its time ran out.
+	timedOut bool
 }
 
 func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
+	return s.callWith(method, path, body, nil)
+}
+
+// callWith is call with the headers one route adds, set when headers is not
+// nil. They never replace the key's.
+func (s runKeysSender) callWith(method, path string, body []byte, headers http.Header) runKeysReply {
+	return s.callLimited(method, path, body, headers, searchMaxBody, runKeysTimeout)
+}
+
+// callLimited is callWith reading an answer of at most limit bytes, the whole
+// exchange held to timeout.
+func (s runKeysSender) callLimited(method, path string, body []byte, headers http.Header, limit int64, timeout time.Duration) runKeysReply {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, s.base+path, reader)
+	req, err := http.NewRequest(method, s.base+path, reader) // #nosec G704 -- the origin is the configured router; path is one of this client's own /v1/ routes, any id in it checked and any query encoded
 	if err != nil {
-		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: err}
+		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
+	}
+	for name, values := range headers {
+		req.Header[name] = values
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", searchUserAgent+"/"+strings.TrimPrefix(buildVersion(), "v"))
@@ -243,12 +283,26 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	}
 	// The same client shape as every other sender of an sr- key: redirects
 	// are same-origin bounded, never net/http's follow-anywhere default.
-	resp, err := (&http.Client{Timeout: runKeysTimeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req)
+	resp, err := (&http.Client{Timeout: timeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req) // #nosec G704 -- as above, and a redirect stays on that origin
 	if err != nil {
-		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: err}
+		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, bodyErr := readBoundedBody(resp.Body, searchMaxBody)
+	// A 301, 302 or 303 is followed as a GET, whose answer says nothing about
+	// the write that was asked for: it may have been made or not.
+	if method != http.MethodGet && resp.Request.Method != method {
+		return runKeysReply{status: resp.StatusCode, redirectedAway: true, exitCode: exitServerErr, code: "invalid_router_response",
+			action: actionReport, err: fmt.Errorf("the router redirected the %s and it was followed as a %s: whether the change was made is not known",
+				method, resp.Request.Method)}
+	}
+	raw, bodyErr := readBoundedBody(resp.Body, limit)
+	var slow net.Error
+	if method == http.MethodGet && errors.As(bodyErr, &slow) && slow.Timeout() {
+		// The time ran out, not the router's answer. Only for a read: a
+		// write whose answer was cut may have been made, and its caller
+		// says so.
+		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, timedOut: true, err: withoutQueries(bodyErr)}
+	}
 	if bodyErr != nil {
 		return runKeysReply{status: resp.StatusCode, exitCode: exitServerErr, code: "invalid_router_response", action: actionReport, err: bodyErr}
 	}
@@ -279,22 +333,22 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	case resp.StatusCode == http.StatusForbidden:
 		out.exitCode, out.action = exitClientErr, actionCheckAccess
 	case resp.StatusCode >= 500:
-		// 502 reload_failed is the service's own "try again"; every other
-		// 5xx is reported.
-		out.exitCode, out.action = exitServerErr, actionRetry
-		if out.code != "reload_failed" {
-			out.action = actionReport
+		// A 5xx the service says to send again, by its code or by a
+		// Retry-After, is retried; every other 5xx is reported. Never
+		// run_key_not_revoked: another mint would leave another key.
+		out.exitCode, out.action = exitServerErr, actionReport
+		if retryable5xxCodes[out.code] || out.retryAfter != nil && out.code != "run_key_not_revoked" {
+			out.action = actionRetry
 		}
 	default:
 		out.exitCode, out.action = exitClientErr, actionFixInput
 	}
 	// A deployment that does not serve run keys answers all three routes
-	// 404 unknown_route. That is most release builds today — the hosted
-	// service offers run keys on its beta only — and no change to the input
+	// 404 unknown_route. That is a deployment that does not serve them, and no change to the input
 	// helps, so it is not fix_input and it says what it is.
-	if out.code == "unknown_route" {
+	if out.code == "unknown_route" && strings.HasPrefix(path, "/v1/run-keys") {
 		out.action = actionReport
-		out.err = errors.New("this deployment does not serve run keys (the hosted service offers them on its beta only)")
+		out.err = errors.New("this deployment does not serve run keys (it is not turned on there)")
 	}
 	// The one refusal where a person must act: a key is stored, nobody holds
 	// its secret, and it takes one of the project's live slots until it is
@@ -347,6 +401,11 @@ type routerErr struct{ msg string }
 func (e routerErr) Error() string { return e.msg }
 
 func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, action string, retryAfter *int64, err error) int {
+	return failCmd("run-keys", stdout, stderr, machine, exitCode, code, action, retryAfter, err)
+}
+
+// failCmd is failRunKeys for any command that sends through runKeysSender.
+func failCmd(cmd string, stdout, stderr io.Writer, machine bool, exitCode int, code, action string, retryAfter *int64, err error) int {
 	// Three cases, and the difference matters. An error that *is* a routerErr
 	// is the service's sentence, attributed to it. One that *wraps* a
 	// routerErr is this client's sentence with the service's words inside it,
@@ -365,7 +424,7 @@ func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, act
 			msg = clientMessage(errors.New(boundMessage(err.Error())))
 		}
 		emitMachine(stdout, runKeysEnvelope{
-			machineHeader: newMachineHeader("run-keys", exitCode, code, retryableAction(action), action),
+			machineHeader: newMachineHeader(cmd, exitCode, code, retryableAction(action), action),
 			RetryAfterMS:  retryAfter,
 			Error:         msg,
 		})
@@ -385,10 +444,10 @@ func failRunKeys(stdout, stderr io.Writer, machine bool, exitCode int, code, act
 	// A 429's wait is in the envelope; in text mode it was nowhere, while
 	// the help tells people to wait it.
 	if retryAfter != nil {
-		fmt.Fprintf(stderr, "jevlin run-keys: %s (retry in %s)\n", text, retryAfterWords(*retryAfter))
+		fmt.Fprintf(stderr, "jevlin %s: %s (retry in %s)\n", cmd, text, retryAfterWords(*retryAfter))
 		return exitCode
 	}
-	fmt.Fprintln(stderr, "jevlin run-keys:", text)
+	fmt.Fprintln(stderr, "jevlin "+cmd+":", text)
 	return exitCode
 }
 
@@ -533,10 +592,11 @@ func runKeysMint(args []string, stdout, stderr io.Writer, machine bool, getenv f
 		remove()
 		// The request may have arrived and the answer been lost: no answer
 		// at all (a timeout, a connection dropped after the key was
-		// stored), or the service failing after it stored one. A 4xx is a
-		// refusal before anything was stored, and reload_failed is the
-		// service's own "try again", so neither gets the note.
-		if reply.status == 0 || (reply.status >= 500 && reply.code != "reload_failed") {
+		// stored), an acceptance cut short, a redirect followed as a read,
+		// or the service failing after it stored one. A 4xx is a refusal
+		// before anything was stored, and reload_failed is the service's
+		// own "try again", so neither gets the note.
+		if reply.status < 300 || reply.redirectedAway || (reply.status >= 500 && reply.code != "reload_failed") {
 			return failRunKeys(stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter,
 				fmt.Errorf("%w — %s", reply.err, mayHaveMinted))
 		}

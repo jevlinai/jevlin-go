@@ -479,6 +479,19 @@ func (s *mcpServer) callTool(params json.RawMessage) (any, *rpcError) {
 	default:
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "this server has no tool " + strconv.Quote(*p.Name)}
 	}
+	if field, ok := withheldArgument(p.Arguments); ok {
+		refusal := fmt.Sprintf("the %s tool does not take %q; leave it out", *p.Name, field)
+		switch *p.Name {
+		case "search":
+			run = func(_ io.Reader, stdout io.Writer) int {
+				return failSearchInput(stdout, inputErrorf(codeUnknownField, refusal))
+			}
+		case "fetch":
+			run = func(_ io.Reader, stdout io.Writer) int {
+				return failFetch(stdout, exitUsage, codeUnknownField, actionFixInput, errors.New(refusal))
+			}
+		}
+	}
 	body, ok := machineRequestOf(p.Arguments)
 	if !ok {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: `"arguments" must be an object`}
@@ -500,6 +513,23 @@ func (s *mcpServer) callTool(params json.RawMessage) (any, *rpcError) {
 		r.StructuredContent = json.RawMessage(text)
 	}
 	return r, nil
+}
+
+// withheldArgument is the field of mcpWithheldFields a tool's arguments name,
+// in any case of its letters, which the machine path's decoder folds.
+func withheldArgument(args json.RawMessage) (string, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return "", false
+	}
+	for _, field := range mcpWithheldFields {
+		for k := range fields {
+			if strings.EqualFold(k, field) {
+				return field, true
+			}
+		}
+	}
+	return "", false
 }
 
 // noArguments reports whether a tool's arguments are absent or an empty

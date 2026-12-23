@@ -12,7 +12,7 @@
 several search engines at once and returns a single merged list, with every result naming the
 engines that found it.
 
-On the hosted service one call can ask multiple engines such as Exa, Brave, Parallel, Perplexity,
+On the hosted service one call can ask multiple engines such as Exa, Brave, Parallel, Keenable, Perplexity,
 Serper and TinyFish among them, depending on the tier you choose. One account and one key cover
 all of them: the router holds the engine keys, so you need none of your own.
 
@@ -133,8 +133,8 @@ and `run-keys` in the [command table](https://github.com/jevlinai/jevlin-go/blob
 | tier | what it asks | choose it |
 |---|---|---|
 | `fast` | The fast indexes of a preset: `economy` asks two, `standard` three. The quickest. | For routine lookups. It is the only tier before you claim. |
-| `balanced` | Four of the hosted service's core engines. | When you want several independent sources, or a fast search came back thin. |
-| `max` | All seven core engines, with more results from each. | When agreement between independent engines matters. |
+| `balanced` | Exa, Brave, Parallel and Keenable. | When you want several independent sources, or a fast search came back thin. |
+| `max` | The seven core engines (Keenable only when named), with more results from each. | When agreement between independent engines matters. |
 
 You choose the tier; the skill tells your agent never to set one. With none set, the router
 applies your key's default. `jevlin limits` shows your key's caps and today's spend, and every

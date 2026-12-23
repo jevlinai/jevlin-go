@@ -535,8 +535,7 @@ func TestEveryRunKeyRefusalKeepsItsCodeAndClass(t *testing.T) {
 		{400, "invalid_request", actionFixInput, exitClientErr, false, false, ""},
 		{400, "malformed_json", actionFixInput, exitClientErr, false, false, ""},
 		{502, "reload_failed", actionRetry, exitServerErr, true, false, ""},
-		// Most deployments answer this, and no change to the input helps:
-		// run keys are on the hosted service's beta only.
+		// A deployment that does not serve run keys answers this; no change to the input helps.
 		{404, "unknown_route", actionReport, exitClientErr, false, true, "does not serve run keys"},
 		{409, "run_keys_limit", actionFixInput, exitClientErr, false, false, ""},
 		{404, "run_key_not_found", actionFixInput, exitClientErr, false, false, ""},
@@ -639,6 +638,31 @@ func TestTheMintsUncertainEndingsSayAKeyMayExist(t *testing.T) {
 		{name: "a 200, not a 201", wantSays: mayExist, wantGone: true,
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(mintBody("rk-7")))
+			}},
+		// Followed as a GET, whose answer is about something else: the key
+		// may have been stored before the redirect.
+		{name: "a redirect followed as a read", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/moved" {
+					http.Redirect(w, r, "/moved", http.StatusSeeOther)
+					return
+				}
+				_, _ = w.Write([]byte(`{"run_keys":[]}`))
+			}},
+		{name: "a redirect to a page that is not there", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/moved" {
+					http.Redirect(w, r, "/moved", http.StatusSeeOther)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"no such route","code":"unknown_route"}`))
+			}},
+		{name: "a 201 cut short", wantSays: mayExist, wantGone: true,
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "500")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":"rk-7","key":"`))
 			}},
 		{name: "a 201 that is not JSON", wantSays: mayExist, wantGone: true,
 			handler: func(w http.ResponseWriter, _ *http.Request) {
