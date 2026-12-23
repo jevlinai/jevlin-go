@@ -55,7 +55,7 @@ func tracesList(args []string, stdout, stderr io.Writer, machine bool, getenv fu
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
 			errors.New("traces list takes no arguments"))
 	}
-	if *limit < 0 {
+	if flagGiven(fs, "limit") && *limit <= 0 {
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-limit must be positive"))
 	}
 	for _, e := range []error{rolloutsTime("-since", *since), rolloutsTime("-until", *until)} {
@@ -174,7 +174,7 @@ func cmdFeedback(args []string, stdout, stderr io.Writer, getenv func(string) st
 	}
 	reply := sender.call(http.MethodPost, "/v1/feedback", raw)
 	// 202 is the whole answer: the event is taken, whatever the body says.
-	if reply.status != http.StatusAccepted {
+	if reply.status != http.StatusAccepted || reply.redirectedAway {
 		if reply.err != nil {
 			return failCmd(name, stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)
 		}

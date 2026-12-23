@@ -12,13 +12,45 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"time"
 )
+
+// exportMaxBody is the ceiling on one export page. A page grows until its
+// rollouts pass 32 MiB and one line holds up to 64 MiB, so it can approach 96
+// MiB. A variable so a test can lower it.
+var exportMaxBody int64 = 128 << 20
+
+// jsonNumber is a number as JSON writes one. ParseFloat alone also reads hex,
+// underscores, infinity, NaN and a leading plus.
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
+// flagGiven reports whether the command line named a flag.
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
+}
+
+// printable is body without the control characters a terminal acts on, newline
+// and tab kept. Valid JSON holds none of them raw, so a valid line is
+// unchanged. It reads bytes, not runes: a byte under 0x20 is never part of a
+// longer UTF-8 sequence, and no other byte is touched.
+func printable(body []byte) []byte {
+	out := make([]byte, 0, len(body))
+	for _, b := range body {
+		if b >= 0x20 || b == '\n' || b == '\t' {
+			out = append(out, b)
+		}
+	}
+	return out
+}
 
 // cmdSimpleGet is jevlin account and jevlin fast-sets: one GET, no
 // arguments, the router's JSON as the data.
@@ -185,7 +217,7 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
 			fmt.Errorf("rollouts %s takes no arguments", sub))
 	}
-	if *limit < 0 {
+	if flagGiven(fs, "limit") && *limit <= 0 {
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-limit must be positive"))
 	}
 	if sub == "summary" && *rollout != "" {
@@ -242,15 +274,27 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 	if err != nil {
 		return failCmd(name, stdout, stderr, machine, exitCode, code, action, nil, err)
 	}
-	reply := sender.call(http.MethodGet, path, nil)
+	limitBytes := searchMaxBody
+	if sub == "export" {
+		limitBytes = exportMaxBody
+	}
+	reply := sender.callLimited(http.MethodGet, path, nil, nil, limitBytes)
+	if sub == "export" && errors.Is(reply.err, errBodyOversized) {
+		reply.err = errors.New("this export page is larger than this client reads: export one rollout with -rollout-id, or ask for a smaller -limit")
+	}
 	if reply.err != nil {
 		return failCmd(name, stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)
 	}
 	if sub == "export" {
+		// An export ends with its end line, so nothing at all is no export.
+		if len(reply.body) == 0 {
+			return failCmd(name, stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil,
+				errors.New("the export answer is empty"))
+		}
 		// NDJSON, line by line as the router wrote it: nothing is rebuilt,
 		// so a line kind this client does not know passes through. The
 		// envelope would hide the cursor line from a pipe.
-		_, _ = stdout.Write(reply.body)
+		_, _ = stdout.Write(printable(reply.body))
 		return exitOK
 	}
 	return printRouterJSON(name, reply.body, machine, stdout, stderr)
@@ -283,7 +327,8 @@ func rolloutsOutcomeSet(args []string, stdout, stderr io.Writer, machine bool, g
 	answer, outcome := &jsonFlag{}, &jsonFlag{}
 	fs.Var(answer, "answer", "what the rollout answered, as one JSON value (null is allowed); required")
 	fs.Var(outcome, "outcome", "what it is scored against, as one JSON value (null is allowed); required")
-	reward := fs.String("reward", "", "the rollout's score, a number")
+	reward := &givenString{}
+	fs.Var(reward, "reward", "the rollout's score, a number")
 	resolved := fs.String("resolved-at", "", "when the outcome became known, RFC 3339 with a zone")
 	handle := &givenString{}
 	fs.Var(handle, "rollout-handle", "a managed rollout's handle: the write closes it")
@@ -317,10 +362,11 @@ func rolloutsOutcomeSet(args []string, stdout, stderr io.Writer, machine bool, g
 	if *group != "" {
 		body["group_id"] = *group
 	}
-	if *reward != "" {
-		n, err := strconv.ParseFloat(*reward, 64)
-		if err != nil {
-			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-reward must be a number"))
+	if reward.given {
+		n, err := strconv.ParseFloat(reward.value, 64)
+		if err != nil || !jsonNumber.MatchString(reward.value) {
+			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
+				errors.New("-reward must be a JSON number, such as 1, -0.5 or 2e-1"))
 		}
 		body["reward"] = n
 	}

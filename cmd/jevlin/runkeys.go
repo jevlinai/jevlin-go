@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -214,6 +215,17 @@ func newRunKeysSender(cfgPath string, getenv func(string) string) (runKeysSender
 	return runKeysSender{base: strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key: key}, exitOK, "", "", nil
 }
 
+// urlQuery is a URL's query as it sits in an error's text.
+var urlQuery = regexp.MustCompile(`\?[^\s"']*`)
+
+// withoutQueries is err for printing, with the query of every URL in it left
+// out: a transport or redirect error quotes the URL it was about, and a query
+// holds what the caller asked about, such as a rollout's handle, a cursor or a
+// question's id.
+func withoutQueries(err error) error {
+	return errors.New(urlQuery.ReplaceAllString(err.Error(), ""))
+}
+
 // retryable5xxCodes are the service's 5xx codes whose documented answer is to
 // send the same request again.
 var retryable5xxCodes = map[string]bool{
@@ -230,6 +242,9 @@ type runKeysReply struct {
 	exitCode   int
 	retryAfter *int64
 	err        error
+	// redirectedAway: a write was answered by another method's request, so
+	// status is not the write's.
+	redirectedAway bool
 }
 
 func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
@@ -239,13 +254,18 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 // callWith is call with the headers one route adds, set when headers is not
 // nil. They never replace the key's.
 func (s runKeysSender) callWith(method, path string, body []byte, headers http.Header) runKeysReply {
+	return s.callLimited(method, path, body, headers, searchMaxBody)
+}
+
+// callLimited is callWith reading an answer of at most limit bytes.
+func (s runKeysSender) callLimited(method, path string, body []byte, headers http.Header, limit int64) runKeysReply {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
 	req, err := http.NewRequest(method, s.base+path, reader)
 	if err != nil {
-		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: err}
+		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
 	}
 	for name, values := range headers {
 		req.Header[name] = values
@@ -260,10 +280,17 @@ func (s runKeysSender) callWith(method, path string, body []byte, headers http.H
 	// are same-origin bounded, never net/http's follow-anywhere default.
 	resp, err := (&http.Client{Timeout: runKeysTimeout, CheckRedirect: auth.SameOriginRedirects, Transport: loginProbeTransport}).Do(req)
 	if err != nil {
-		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: err}
+		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: withoutQueries(err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, bodyErr := readBoundedBody(resp.Body, searchMaxBody)
+	// A 301, 302 or 303 is followed as a GET, whose answer says nothing about
+	// the write that was asked for.
+	if method != http.MethodGet && resp.Request.Method != method {
+		return runKeysReply{status: resp.StatusCode, redirectedAway: true, exitCode: exitServerErr, code: "invalid_router_response",
+			action: actionReport, err: fmt.Errorf("the router redirected the %s and it was followed as a %s: the change was not made",
+				method, resp.Request.Method)}
+	}
+	raw, bodyErr := readBoundedBody(resp.Body, limit)
 	if bodyErr != nil {
 		return runKeysReply{status: resp.StatusCode, exitCode: exitServerErr, code: "invalid_router_response", action: actionReport, err: bodyErr}
 	}

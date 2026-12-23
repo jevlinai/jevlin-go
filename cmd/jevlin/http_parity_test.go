@@ -6,7 +6,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -303,6 +305,27 @@ func TestNewCommandsRefuseBeforeSending(t *testing.T) {
 		{"limits set: not a number", runLimitsCmd, []string{"set", "-weekly-micros", "5usd"}, 1, "0 or more"},
 		{"limits set: twice", runLimitsCmd, []string{"set", "-daily-micros", "1", "-daily-micros", "2"}, 1, "only once"},
 		{"limits set: an argument", runLimitsCmd, []string{"set", "-daily-micros", "1", "x"}, 1, "no arguments"},
+		{"reward: hex", runRollouts, append(append([]string{}, set...), "-reward", "0x1p4"), 2, "-reward"},
+		{"reward: an underscore", runRollouts, append(append([]string{}, set...), "-reward", "1_000"), 2, "-reward"},
+		{"reward: infinity", runRollouts, append(append([]string{}, set...), "-reward", "Inf"), 2, "-reward"},
+		{"reward: not a number", runRollouts, append(append([]string{}, set...), "-reward", "NaN"), 2, "-reward"},
+		{"reward: a plus", runRollouts, append(append([]string{}, set...), "-reward", "+1"), 2, "-reward"},
+		{"reward: too big", runRollouts, append(append([]string{}, set...), "-reward", "1e999"), 2, "-reward"},
+		{"reward: empty", runRollouts, append(append([]string{}, set...), "-reward", ""), 2, "-reward"},
+		{"reward: a space", runRollouts, append(append([]string{}, set...), "-reward", " 1"), 2, "-reward"},
+		{"reward: a leading zero", runRollouts, append(append([]string{}, set...), "-reward", "01"), 2, "-reward"},
+		{"reward: no leading digit", runRollouts, append(append([]string{}, set...), "-reward", ".5"), 2, "-reward"},
+		{"reward: a word", runRollouts, append(append([]string{}, set...), "-reward", "high"), 2, "-reward"},
+		{"summary: -limit 0", runRollouts, []string{"summary", "-limit", "0"}, 1, "positive"},
+		{"summary: -limit -1", runRollouts, []string{"summary", "-limit", "-1"}, 1, "positive"},
+		{"export: -limit 0", runRollouts, []string{"export", "-limit", "0"}, 1, "positive"},
+		{"export: -limit -1", runRollouts, []string{"export", "-limit", "-1"}, 1, "positive"},
+		{"traces list: -limit 0", runTraces, []string{"list", "-limit", "0"}, 1, "positive"},
+		{"limits set: a cap of -0", runLimitsCmd, []string{"set", "-daily-micros", "-0"}, 1, "0 or more"},
+		{"limits set: a cap of +1", runLimitsCmd, []string{"set", "-daily-micros", "+1"}, 1, "0 or more"},
+		{"limits set: a cap of -5", runLimitsCmd, []string{"set", "-daily-micros", "-5"}, 1, "0 or more"},
+		{"limits set: a cap of nothing", runLimitsCmd, []string{"set", "-daily-micros", ""}, 1, "0 or more"},
+		{"export: a run key", runRollouts, []string{"export", "-run-key", "rk"}, 1, "-run-key"},
 		{"managed: no verb", runRollouts, []string{"managed", "list"}, 2, "create or delete"},
 		{"create: no question", runRollouts, create("-question-id", "(leave out)"), 2, "required"},
 		{"create: no rollout", runRollouts, create("-rollout-id", "(leave out)"), 2, "required"},
@@ -447,5 +470,166 @@ func TestA5xxIsRetriedByItsCodeOrItsRetryAfter(t *testing.T) {
 				t.Errorf("exit %d, want %s: %s", code, tc.action, out)
 			}
 		})
+	}
+}
+
+// A printed error names no URL's query, in text and in the envelope: not on a
+// transport failure and not on a refused redirect.
+func TestAPrintedErrorHasNoQuery(t *testing.T) {
+	other := httptest.NewServer(http.NotFoundHandler())
+	defer other.Close()
+	away := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound)
+	}
+	args := []string{"-view", "managed", "-rollout-handle", testHandle, "-cursor", "SENTINELCURSOR", "-question-id", "SENTINELQUESTION"}
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+		closed  bool
+	}{
+		{"the router is not there", nil, true},
+		{"an off-origin redirect", away, false},
+	} {
+		for _, mode := range []string{"text", "-json"} {
+			t.Run(tc.name+" "+mode, func(t *testing.T) {
+				fr, cfg, _ := newFakeRouter(t, tc.handler)
+				if tc.closed {
+					fr.srv.Close()
+				}
+				a := append([]string{"summary", "-config", cfg}, args...)
+				if mode == "-json" {
+					a = append(a, mode)
+				}
+				code, out, errOut := runRollouts(t, a...)
+				both := out + errOut
+				if code != exitTransport || !strings.Contains(both, "/v1/rollouts/summary") && !strings.Contains(both, "off-origin") {
+					t.Fatalf("exit %d: %s", code, both)
+				}
+				for _, secret := range []string{testHandle, "SENTINELCURSOR", "SENTINELQUESTION", "rollout_handle="} {
+					if strings.Contains(both, secret) {
+						t.Errorf("the error carries %q: %s", secret, both)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A write a redirect turned into a GET was not made, whatever the GET
+// answered; one a redirect repeated as it was is made.
+func TestAWriteFollowedAsAReadIsNotASuccess(t *testing.T) {
+	const caps = `{"limits":{"daily_micros":1},"today":{}}`
+	for _, tc := range []struct {
+		name   string
+		run    func(*testing.T, ...string) (int, string, string)
+		args   []string
+		n      int
+		method string
+		status int
+		answer string
+	}{
+		{"limits set", runLimitsCmd, []string{"set", "-daily-micros", "1"}, 1, http.MethodPost, 200, caps},
+		{"managed delete", runRollouts, []string{"managed", "delete", "-rollout-handle", testHandle}, 2, http.MethodDelete, 204, ""},
+		{"feedback", runFeedback, []string{"-trace-id", "t", "-type", "judge.agree"}, 0, http.MethodPost, 202, ""},
+	} {
+		for _, redirect := range []int{301, 302, 303, 307, 308} {
+			t.Run(fmt.Sprintf("%s %d", tc.name, redirect), func(t *testing.T) {
+				var methods []string
+				_, cfg, _ := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) {
+					methods = append(methods, r.Method)
+					if r.URL.Path != "/moved" {
+						http.Redirect(w, r, "/moved", redirect)
+						return
+					}
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.answer))
+				})
+				code, out, _ := tc.run(t, append(insertConfig(tc.args, tc.n, cfg), "-json")...)
+				env := decodeEnvelope(t, out)
+				if redirect >= 307 {
+					if code != exitOK || env["ok"] != true || len(methods) != 2 || methods[1] != tc.method {
+						t.Errorf("exit %d after %v: %s", code, methods, out)
+					}
+					return
+				}
+				if code != exitServerErr || env["ok"] != false || env["code"] != "invalid_router_response" ||
+					env["action"] != actionReport || !strings.Contains(out, "the change was not made") {
+					t.Errorf("exit %d after %v: %s", code, methods, out)
+				}
+			})
+		}
+	}
+}
+
+// Export reads a page under its own ceiling, which no other call has.
+func TestExportHasItsOwnCeiling(t *testing.T) {
+	lower := func(t *testing.T, other, export int64) {
+		saved, savedExport := searchMaxBody, exportMaxBody
+		searchMaxBody, exportMaxBody = other, export
+		t.Cleanup(func() { searchMaxBody, exportMaxBody = saved, savedExport })
+	}
+	line := `{"kind":"end","pad":"` + strings.Repeat("a", 200) + `"}` + "\n"
+	t.Run("a page over every other call's ceiling", func(t *testing.T) {
+		lower(t, 64, 1024)
+		_, cfg := recordingBody(t, 200, line)
+		if code, out, errOut := runRollouts(t, "export", "-config", cfg); code != exitOK || out != line {
+			t.Errorf("exit %d: %q %s", code, out, errOut)
+		}
+		if code, out, _ := runRollouts(t, "summary", "-config", cfg, "-json"); code != exitServerErr {
+			t.Errorf("summary read past its ceiling: %d %s", code, out)
+		}
+	})
+	t.Run("a page over export's", func(t *testing.T) {
+		lower(t, searchMaxBody, 64)
+		_, cfg := recordingBody(t, 200, line)
+		code, out, errOut := runRollouts(t, "export", "-config", cfg)
+		if code != exitServerErr || out != "" || !strings.Contains(errOut, "-rollout-id") || !strings.Contains(errOut, "-limit") {
+			t.Errorf("exit %d: %q %s", code, out, errOut)
+		}
+	})
+}
+
+func TestAnEmptyExportIsNotAnExport(t *testing.T) {
+	_, cfg := recordingBody(t, 200, "")
+	code, out, _ := runRollouts(t, "export", "-config", cfg, "-json")
+	env := decodeEnvelope(t, out)
+	if code != exitServerErr || env["code"] != "invalid_router_response" {
+		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
+// What export prints acts on no terminal, and a valid line is the router's.
+func TestExportDropsControlCharacters(t *testing.T) {
+	const valid = "{\"kind\":\"rollout\",\"q\":\"caf\u00e9 \\u001b\"}\n\t{\"kind\":\"end\"}\n"
+	_, cfg := recordingBody(t, 200, valid)
+	if _, out, _ := runRollouts(t, "export", "-config", cfg); out != valid {
+		t.Errorf("a valid page changed: %q", out)
+	}
+	_, cfg = recordingBody(t, 200, "a\x1b]0;title\ab\rc\x00d\te\n")
+	if _, out, _ := runRollouts(t, "export", "-config", cfg); out != "a]0;titlebcd\te\n" {
+		t.Errorf("control characters printed: %q", out)
+	}
+}
+
+// -use is a command-line flag; a --stdin request carries "use" itself.
+func TestUseBesideStdinIsRefused(t *testing.T) {
+	fr, cfg, root := newFakeRouter(t, okHandler(routerBody))
+	code, out, _ := runSearchStdin(t, fixedSearchOps(root), rolloutEnv,
+		`{"version":1,"query":"q","as_of":"2026-03-01T12:00:00Z"}`, "-config", cfg, "-use", "evaluation")
+	if code != exitUsage || len(fr.reqs) != 0 || !strings.Contains(out, `"code":"invalid_flags"`) {
+		t.Errorf("exit %d with %d requests: %s", code, len(fr.reqs), out)
+	}
+}
+
+// A JSON number is a reward, sent as the number it is.
+func TestRewardTakesAJSONNumber(t *testing.T) {
+	for given, sent := range map[string]string{"0": "0", "-0.5": "-0.5", "1e2": "100", "2.5E-1": "0.25"} {
+		seen, cfg := recordingBody(t, 200, `{}`)
+		code, out, errOut := runRollouts(t, "outcome", "set", "-config", cfg, "-question-id", "q", "-rollout-id", "r",
+			"-answer", "1", "-outcome", "1", "-reward", given)
+		if code != exitOK || len(*seen) != 1 || !strings.Contains((*seen)[0].body, `"reward":`+sent+`}`) &&
+			!strings.Contains((*seen)[0].body, `"reward":`+sent+`,`) {
+			t.Errorf("-reward %s: exit %d %s %s %+v", given, code, out, errOut, *seen)
+		}
 	}
 }

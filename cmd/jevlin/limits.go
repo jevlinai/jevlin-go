@@ -250,7 +250,8 @@ func (f *capFlag) Set(s string) error {
 		return fmt.Errorf("-%s may be given only once", f.name)
 	}
 	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n < 0 {
+	// No sign at all: ParseInt reads "-0" and "+5".
+	if err != nil || s[0] < '0' || s[0] > '9' {
 		return fmt.Errorf("-%s takes a whole number of micro-dollars, 0 or more", f.name)
 	}
 	f.value, f.given = n, true
