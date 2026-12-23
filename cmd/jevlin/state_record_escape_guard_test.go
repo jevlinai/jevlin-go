@@ -83,6 +83,11 @@ type stateRecordClass struct {
 func installationFixture(t *testing.T) (cfgPath, home string) {
 	t.Helper()
 	withShortConnectTimings(t)
+	// The guards run connect once for every planted value, against a
+	// registration nobody claims, so each run lasts the whole budget. What
+	// they read is what connect prints, which the first poll and the two
+	// messages around the wait already give; more polls print nothing new.
+	connectPollBudget = 40 * time.Millisecond
 	platform := newStubPlatform(t)
 	limitsAnswer := routerLimitsAnswer(t)
 	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
