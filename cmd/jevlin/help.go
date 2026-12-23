@@ -469,7 +469,8 @@ Reads and writes what the router kept of the searches and page reads tagged
 with a rollout. summary counts searches and page reads, dated against live,
 cache hits and cost, per rollout, question and group. export prints one
 NDJSON line per rollout, then an end line with the cursor of the next page,
-exactly as the router sent it; it is not wrapped in an envelope.
+as the router sent it (control characters, which no valid line holds, are
+dropped); it is not wrapped in an envelope.
 
 outcome set attaches the answer, the outcome and the reward, afterwards. A
 later write replaces the earlier one whole, so each write states every field.

@@ -12,6 +12,12 @@ rewritten to match newer behaviour; the newer entry says what changed.
 
 ## Unreleased
 
+- **`jevlin account`** says what the router knows about this key and its project, and
+  **`jevlin fast-sets`** which fast presets it offers.
+- **`jevlin rollouts summary | export | outcome set | outcome delete`** reads what the router kept
+  of the searches and reads tagged with a rollout, and writes or removes their outcomes.
+- **`-use`** on `jevlin search`, and `use` in a `--stdin` search or read, says what a dated
+  request's pages are for: `training`, `evaluation` or `serving`.
 - **Managed rollouts.** `jevlin rollouts managed create | delete` makes and removes a rollout the
   router runs, pinned to one cutoff and held to its budgets; `search --stdin` and `fetch --stdin`
   take `rollout_handle` and `tool_id` to call inside it, sending only the body the router takes

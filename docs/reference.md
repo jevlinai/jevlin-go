@@ -7,7 +7,7 @@ says what is written into each agent.
 
 | command | flags | what it does |
 |---|---|---|
-| `search` | `--stdin`, `-tier fast\|balanced\|max`, `-format json\|model`, `-view merged`, `--fresh`, `--as-of time`, `--undated keep\|drop`, `--rollout-question id`, `--rollout-group id`, `--rollout-id id`, `-timeout d` (default 1m0s), `-config file` | One web search. `--stdin` for agents ([the request](#the---stdin-request)); `<query words>` for a person ([the human form](#the-human-form-and-powershell)). `--fresh` skips the router's cache, as `"cache": "refresh"` does in a request; `--as-of` makes it a [dated search](#dated-search-and-dated-reads), as `"as_of"` does, and `--undated drop` then leaves out the pages no engine dated; `--rollout-question`, `--rollout-group` and `--rollout-id` give it a [rollout tag](#rollout-tags), as `"rollout"` does. |
+| `search` | `--stdin`, `-tier fast\|balanced\|max`, `-format json\|model`, `-view merged`, `--fresh`, `--as-of time`, `--undated keep\|drop`, `--use training\|evaluation\|serving`, `--rollout-question id`, `--rollout-group id`, `--rollout-id id`, `-timeout d` (default 1m0s), `-config file` | One web search. `--stdin` for agents ([the request](#the---stdin-request)); `<query words>` for a person ([the human form](#the-human-form-and-powershell)). `--fresh` skips the router's cache, as `"cache": "refresh"` does in a request; `--as-of` makes it a [dated search](#dated-search-and-dated-reads), as `"as_of"` does, and `--undated drop` then leaves out the pages no engine dated; `--use` says what a dated search's pages are for, as `"use"` does; `--rollout-question`, `--rollout-group` and `--rollout-id` give it a [rollout tag](#rollout-tags), as `"rollout"` does. |
 | `fetch` | `--stdin` (required), `-timeout d` (default 1m0s), `-config file` | The full text of pages a search returned, for agents ([Reading a page in full](#reading-a-page-in-full)). |
 | `decide` | `--stdin` or `--models` (exactly one, required), `-timeout d` (default 1m0s), `-config file` | Typed questions about a state, answered by a decision model, for agents; `--models` lists the models ([Asking a decision model](#asking-a-decision-model)). |
 | `mcp` | `-log`, `-config file` | `search --stdin`, `fetch --stdin`, `decide --stdin` and `decide --models` as MCP tools, over stdio, for a host that registers it ([MCP server](#mcp-server)). |
@@ -24,7 +24,7 @@ says what is written into each agent.
 | `limits` | `-json`, `-config file`; `set [-daily-micros n] [-weekly-micros n] [-monthly-micros n]` | This key's daily, weekly and monthly spend caps and today's spend, ceiling and remainder, read from the router. Reading spends nothing. `limits set` changes the project's own caps and needs a key with the `limits` scope (or no scopes): only the windows named are sent, one left out stays as it is, `0` clears a cap, at least one is required and none is negative. It prints what `limits` prints. No skill, agent guidance or MCP tool names it. |
 | `run-keys` | `mint -as-of time -expires-at time -out file [-searches n] [-reads n] [-spend-micros n] [-scopes search,read] [-group-id id] [-label text]`, `list`, `revoke <id>`, each with `-json` and `-config file` | A run's own pinned key: every search or page read it makes is served at one cutoff, inside its budgets, until it expires. **The minted key goes to the file named by `-out` and nowhere else** — created owner-only (`0600`) before the request is sent, never an existing file or a symlink, removed again if the mint is refused, and never printed or stored in `credentials.json`. Give it to a run through the environment: `JEVLIN_API_KEY="$(cat ./run.key)" jevlin search -as-of … <query>`. At least one budget is required, each `1` or more; a budget **left out** is bounded only by the other budgets and the project's own limits, and `-scopes` is how to forbid a kind of call. `-expires-at` is at most 30 days ahead and no later than the minting key's own expiry. Minting needs a key issued with the `keys:mint` scope, which no key holds by default; `JEVLIN_API_KEY=… jevlin run-keys mint …` supplies one for a single command. **A deployment that does not serve run keys** answers all three routes `404 unknown_route`, reported as `report`, not something a different input fixes. |
 | `account`, `fast-sets` | `-json`, `-config file` | What the router knows about this key and its project; the fast presets it offers and the default. Both spend nothing. |
-| `rollouts` | `summary` and `export` `[-question-id id] [-group-id id] [-since time] [-until time] [-limit n] [-cursor text] [-view managed [-rollout-handle rh_…]]` (`summary` also `-run-key id`, `export` also `-rollout-id id`); `outcome set -question-id id -rollout-id id -answer json -outcome json [-group-id id] [-reward n] [-resolved-at time] [-rollout-handle rh_…]`; `outcome delete`; `managed create` and `managed delete` | A training or evaluation run's rollouts: what the router kept of its tagged searches and reads, their outcomes, and [managed rollouts](#managed-rollouts). `export` prints the router's NDJSON as it came. |
+| `rollouts` | `summary` and `export` `[-question-id id] [-group-id id] [-since time] [-until time] [-limit n] [-cursor text] [-view managed [-rollout-handle rh_…]]` (`summary` also `-run-key id`, `export` also `-rollout-id id`); `outcome set -question-id id -rollout-id id -answer json -outcome json [-group-id id] [-reward n] [-resolved-at time] [-rollout-handle rh_…]`; `outcome delete`; `managed create` and `managed delete` | A training or evaluation run's rollouts: what the router kept of its tagged searches and reads, their outcomes, and [managed rollouts](#managed-rollouts). `export` prints the router's NDJSON, less any control character other than newline and tab, which no valid line holds; a page over 128 MiB is refused (export one rollout with `-rollout-id`, or ask for a smaller `-limit`), and so is an empty answer. |
 | `traces` | `list [-limit n] [-before x] [-since time] [-until time]`, `get <trace-id>`, each with `-json` and `-config file` | Reads back the searches the router stored for the whole project, queries and results included: a page of summaries newest first, or one stored response. Needs a key with the `read` scope; spends nothing. No skill, agent guidance or MCP tool names it. |
 | `feedback` | `-trace-id id -type name [-url u] [-provider p]`, `-json`, `-config file` | One event about one of your own searches (`POST /v1/feedback`): `result.fetched`, `result.cited`, `result.rejected`, `query.reformulated`, `session.abandoned`, `answer.accepted`, `judge.agree` or `judge.disagree`. The `result.*` types need `-url`. The router refuses a type it does not know and a trace it no longer keeps; a `202` is success. |
 | `version`, `help` | `help <command>`, `help config` | The version (`dev` for a source build), and the help: `jevlin help` lists the commands, `jevlin help <command>` (or `jevlin <command> -h`) shows one command's usage, flags and examples, and `jevlin help config` says which config a command reads and what it holds. |
@@ -116,6 +116,7 @@ and the query's length are not checked here, and the router answers for them.
 | `search_queries` | 1 to 4 more wordings of `query`, each a non-blank string of at most 4096 bytes, searched beside it; a repeat is dropped. Each extra wording costs about as much as another search. |
 | `as_of` | An RFC 3339 time with a zone, such as `"2026-03-01T12:00:00Z"`: a [dated search](#dated-search-and-dated-reads), the web as it was saved at or before then. Absent, the search is live. |
 | `undated` | `"keep"` (the default) or `"drop"`: on a dated search, whether a page no engine dated stays in the list. `"drop"` leaves only pages with a known date on or before the cutoff's day. The command line's `--undated` is the same. Sent without a cutoff, the service answers `400 undated_requires_as_of`. A value that is neither, or the field named twice, is refused here, exit 2 `undated_invalid`. |
+| `use` | `"training"`, `"evaluation"` or `"serving"`: what a dated search's pages are for. Any other value, a non-string or the field named twice is `use_invalid`, refused before anything is sent; the router answers `use_requires_as_of` when there is no cutoff. |
 | `rollout` | `{"question_id": "…", "group_id": "…", "rollout_id": "…"}`, `group_id` optional, each 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, `:` and `-`: a [rollout tag](#rollout-tags). Absent, the search is untagged. |
 | `rollout_handle`, `tool_id` | The two fields of a call inside a [managed rollout](#managed-rollouts), both or neither. They go as headers, never in the body, and limit what else the request may carry. |
 
@@ -126,7 +127,7 @@ Eight header fields are always present:
 | field | meaning |
 |---|---|
 | `version` | The envelope's version, `1`. |
-| `command` | `search`, `fetch`, `decide`, `status`, `doctor`, `connect` or `limits`. |
+| `command` | `search`, `fetch`, `decide`, `status`, `doctor`, `connect`, `limits`, `run-keys`, `account`, `fast-sets`, `rollouts`, `traces` or `feedback`. |
 | `ok` | `true` exactly when `exit_code` is 0. |
 | `exit_code` | The process's exit status ([below](#exit-codes-and-actions)). |
 | `status` | The exit class by name. |
@@ -160,8 +161,9 @@ answer does not let them be found) and `best_rank`, counted from 0. A router tha
 | `date_evidence` | On a [dated search](#dated-search-and-dated-reads) only, on each citation and each merged page: `"published_before"` (published a day before the cutoff's UTC day), `"same_day"` (the cutoff's day, so it may still be after the cutoff time) or `"undated"` (no engine gave it a date). A live search carries none. `-format model` prints it as a `date:` line under the result, naming the listing's own `published` date when the service gave one. The evidence is about the page, computed from the earliest date any index gave it; a citation's `published` is the date the index that listed it gave, and two indexes can list one page with different dates. |
 
 An answer with no merged view gets `result.merged: []`, with the candidates as the router sent them
-in the full view; the search is still `ok`. `status`, `doctor`, `connect` and `limits` take `-json`
-and answer with the same header.
+in the full view; the search is still `ok`. `status`, `doctor`, `connect`, `limits`, `run-keys`,
+`account`, `fast-sets`, `rollouts` (but not `export`, whose success is the router's NDJSON),
+`traces` and `feedback` take `-json` and answer with the same header.
 
 ### Exit codes and actions
 
@@ -400,6 +402,18 @@ refused before anything is sent (exit 2, `fix_input`):
 | search | `query`, `as_of` and `providers` with one name, the rollout's search provider (all required), and optionally `rollout`, `tier` `"balanced"`, `max_results` `10` and `view` `"full"` |
 | read | `pages` with one `{"url": …}` and `as_of` (both required), and optionally `rollout` and `max_chars` `6000` |
 
+| code | refused here, exit 2, `fix_input`, when |
+|---|---|
+| `invalid_rollout_handle` | `rollout_handle` is not `rh_` and 32 lowercase hex digits |
+| `invalid_tool_id` | `tool_id` is not of the shape above |
+| `rollout_handle_required` | `tool_id` comes without `rollout_handle` |
+| `tool_id_required` | `rollout_handle` comes without `tool_id` |
+| `rollout_cutoff_required` | there is no `as_of` |
+| `invalid_request` | the request carries a field or value a managed call cannot, lacks its one provider or page, or names `rollout_handle` or `tool_id` twice |
+
+`use_invalid` is refused here too, for any `search` or `fetch`, before the managed checks:
+`use` is not `training`, `evaluation` or `serving`, or is named twice.
+
 No trace, session or default of this client's goes with a managed call, and it is sent once: it is
 never retried in another shape. No merged view is asked for, so a search's envelope carries
 `candidates`. A retry after `rollout_in_progress`, `rollout_rebuilding` or
@@ -591,7 +605,7 @@ schema number is refused with a message saying which schema this jevlin reads.
 |---|---|---|
 | `JEVLIN_CONFIG` | every command | The config file, after `-config`. Setup's profile block sets it. |
 | `JEVLIN_HOME` | every command, setup | This machine's installation directory, instead of `~/.jevlin`. |
-| `JEVLIN_API_KEY` | search, limits, run-keys, the turn end, fetch, decide | The search key, overriding `credentials.json`. With a `-config` that is not the installation's own file, it is sent only when that config names the installation's router; to use another router, set `JEVLIN_CONFIG` to its config. |
+| `JEVLIN_API_KEY` | search, limits, run-keys, account, fast-sets, rollouts, traces, feedback, the turn end, fetch, decide | The search key, overriding `credentials.json`. With a `-config` that is not the installation's own file, it is sent only when that config names the installation's router; to use another router, set `JEVLIN_CONFIG` to its config. |
 | `JEVLIN_TRACE` | search, hooks, the turn end | `off` turns the trace and the turn end off entirely: the hooks write no bridge and no lineage file, and search sends none. `[search] trace = false` does the same; either one off is off. |
 | `JEVLIN_ROUTER_URL`, `JEVLIN_PLATFORM_URL`, `JEVLIN_AGENTS_API_URL` | every command, setup | Each replaces its URL for the run ([Config](#config)). |
 | `JEVLIN_BINARY`, `JEVLIN_SKIP_DOWNLOAD` | npm wrapper | Use a binary already on the machine; install without fetching. |

@@ -31,7 +31,8 @@ const (
 	codeRolloutHandleRequired = "rollout_handle_required"
 	codeRolloutCutoffRequired = "rollout_cutoff_required"
 	codeInvalidRequest        = "invalid_request"
-	codeToolIDRequired        = "tool_id_required"
+	// This client's: a handle given without its operation id.
+	codeToolIDRequired = "tool_id_required"
 
 	// The fixed values of a managed call's body.
 	managedTier       = "balanced"
