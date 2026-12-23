@@ -53,6 +53,8 @@ const (
 	// fetchNotSupportedCode is this client's name for a router without the
 	// endpoint: it answers /v1/fetch with 404 or 405.
 	fetchNotSupportedCode = "fetch_not_supported"
+	// rolloutNotFoundCode is the router's 404 for a managed read's handle.
+	rolloutNotFoundCode = "rollout_not_found"
 	// fetchDisabledCode is the router's 503 for a deployment with fetch
 	// switched off. It is the code that says so, not the status: another 503,
 	// the platform pausing, is a retry like any 5xx.
@@ -94,6 +96,9 @@ type machineFetchRequest struct {
 	// search's own decoder (rollout.go), exactly as the caller gave it; nil
 	// for an untagged read.
 	rollout *rolloutTag
+	// managed is a managed rollout call's two header values, and nil for
+	// every other read.
+	managed *managedCall
 }
 
 type wireFetchRequest struct {
@@ -105,6 +110,9 @@ type wireFetchRequest struct {
 	AsOf     json.RawMessage `json:"as_of"`
 	Use      json.RawMessage `json:"use"`
 	Rollout  json.RawMessage `json:"rollout"`
+	// The two headers of a managed call; never part of the body.
+	RolloutHandle json.RawMessage `json:"rollout_handle"`
+	ToolID        json.RawMessage `json:"tool_id"`
 }
 
 type wireFetchPage struct {
@@ -180,6 +188,17 @@ func decodeMachineFetchRequest(r io.Reader) (machineFetchRequest, *inputError) {
 			return machineFetchRequest{}, ierr
 		}
 		req.rollout = tag
+	}
+	managed, ierr := decodeManagedCall(raw, wire.RolloutHandle, wire.ToolID)
+	if ierr != nil {
+		return machineFetchRequest{}, ierr
+	}
+	if managed != nil {
+		if ierr := managedFetchCheck(raw, req); ierr != nil {
+			return machineFetchRequest{}, ierr
+		}
+		n := managedMaxChars
+		req.managed, req.maxChars = managed, &n
 	}
 	return req, nil
 }
@@ -442,9 +461,13 @@ type fetchOutcome struct {
 
 // performFetch sends one POST under ctx's deadline. Never retried: a fetch
 // is billed per page, and nothing the router says licenses a second one.
-func performFetch(ctx context.Context, now func() time.Time, endpoint, key string, body map[string]any) fetchOutcome {
+func performFetch(ctx context.Context, now func() time.Time, endpoint, key string, body map[string]any, managed *managedCall) fetchOutcome {
 	var out fetchOutcome
-	attempt, err := postRouter(ctx, routerClient(), endpoint, key, body, nil)
+	var header func(*http.Request)
+	if managed != nil {
+		header = func(req *http.Request) { managed.setHeaders(req.Header) }
+	}
+	attempt, err := postRouter(ctx, routerClient(), endpoint, key, body, header)
 	if err != nil {
 		out.Err = err
 		out.Fault = contextFault(ctx, err, faultTransport)
@@ -514,6 +537,8 @@ func classifyFetch(out fetchOutcome) searchClassification {
 		// three: the account, which the claim workflow is about, is what
 		// needs attention, and the closed action set has nothing nearer.
 		return searchClassification{exitClientErr, fetchUnavailableCode, false, actionConnect}
+	case out.HTTPStatus == http.StatusNotFound && out.HasRouterErr && out.RouterErr.Code == rolloutNotFoundCode:
+		// A managed read's handle is unknown: the endpoint is there.
 	case out.HTTPStatus == http.StatusNotFound, out.HTTPStatus == http.StatusMethodNotAllowed:
 		return searchClassification{exitClientErr, fetchNotSupportedCode, false, actionReport}
 	case out.HTTPStatus == http.StatusServiceUnavailable && out.HasRouterErr && out.RouterErr.Code == fetchDisabledCode:
@@ -599,7 +624,8 @@ flags:
 
 the request:
   pages (1 to 5, each a source_id from a search's result, or a url), and
-  optionally max_chars (1000 to 50000), offset, query, as_of, use and rollout.
+  optionally max_chars (1000 to 50000), offset, query, rollout_handle with
+  tool_id, use, as_of and rollout.
   as_of, an RFC 3339 time with a zone, reads each page as it was saved at or
   before then; result.as_of echoes the cutoff. On such a read a page can come
   back failed with reason "blocked" (the site does not allow its saved copies
@@ -620,6 +646,14 @@ rollout tags (rollout):
   tagged read as a step of kind "read" of that rollout, with
   no page content; its cost_micros is what the ledger bills, 0 on your own
   provider key. The tag changes nothing about the pages read.
+
+managed rollouts (rollout_handle and tool_id):
+  Reads inside a managed rollout (jevlin help rollouts), both fields or
+  neither. rollout_handle is what the create answered, tool_id names this
+  operation: 1 to 128 of A-Z, a-z, 0-9, '.', '_', ':' and '-', the same on
+  every retry of it. Both go as headers. The request then takes only pages
+  with one url, as_of (required), rollout and max_chars 6000; anything else
+  is refused here before anything is sent.
 
 exit status: as for jevlin search.
 
@@ -693,7 +727,7 @@ func fetchMainIn(cancelOn func() (context.Context, context.CancelFunc), now func
 
 	ctx, cancel := searchDeadline(cancelOn, *timeout)
 	defer cancel()
-	out := performFetch(ctx, now, strings.TrimRight(cfg.Search.RouterURL.String(), "/")+"/v1/fetch", key, req.body())
+	out := performFetch(ctx, now, strings.TrimRight(cfg.Search.RouterURL.String(), "/")+"/v1/fetch", key, req.body(), req.managed)
 	out.Limits = limitHintsFor(cfg, tierNone)
 	env, code := fetchEnvelopeOf(out)
 	emitMachine(stdout, env)

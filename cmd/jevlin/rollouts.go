@@ -3,14 +3,10 @@ package main
 // jevlin account, fast-sets and rollouts — the router's read and rollout
 // routes (openapi: GET /v1/account, GET /v1/fast-sets, GET
 // /v1/rollouts/summary, GET /v1/rollouts/export, POST and DELETE
-// /v1/rollouts/outcome). Each is one bounded call through runKeysSender, so
+// /v1/rollouts/outcome, POST and DELETE /v1/rollouts). Each is one bounded call through runKeysSender, so
 // the key is held to the configured origin exactly as every other sender
 // holds it. The answers are the router's product API and are passed on as
 // the router sent them, never rebuilt.
-//
-// Managed rollouts (POST and DELETE /v1/rollouts, view=managed) are not
-// here: they need the Jevlin-Rollout handle on search and fetch as well,
-// which is a change of its own.
 
 import (
 	"bytes"
@@ -84,7 +80,7 @@ func cmdFastSets(args []string, stdout, stderr io.Writer, getenv func(string) st
 	return cmdSimpleGet("fast-sets", "/v1/fast-sets", args, stdout, stderr, getenv)
 }
 
-const rolloutsSubcommands = "summary, export or outcome set|delete"
+const rolloutsSubcommands = "summary, export, outcome set|delete or managed create|delete"
 
 func cmdRollouts(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	machine := jsonRequested(args)
@@ -108,6 +104,15 @@ func cmdRollouts(args []string, stdout, stderr io.Writer, getenv func(string) st
 			return rolloutsOutcomeSet(rest[1:], stdout, stderr, machine, getenv)
 		}
 		return rolloutsOutcomeDelete(rest[1:], stdout, stderr, machine, getenv)
+	case "managed":
+		if len(rest) == 0 || (rest[0] != "create" && rest[0] != "delete") {
+			return failCmd("rollouts", stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
+				errors.New("rollouts managed takes create or delete"))
+		}
+		if rest[0] == "create" {
+			return rolloutsManagedCreate(rest[1:], stdout, stderr, machine, getenv)
+		}
+		return rolloutsManagedDelete(rest[1:], stdout, stderr, machine, getenv)
 	default:
 		return failCmd("rollouts", stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
 			fmt.Errorf("rollouts has no subcommand %q; it takes %s", oneLine(looksLikeAKey(sub), 24), rolloutsSubcommands))
@@ -124,6 +129,22 @@ func rolloutsID(name, v string) error {
 		return errors.New(ierr.Msg)
 	}
 	return nil
+}
+
+// rolloutHandle checks a -rollout-handle value against the contract's shape.
+// The value is not repeated.
+func rolloutHandle(v string) error {
+	if !rolloutHandlePattern.MatchString(v) {
+		return errors.New(`-rollout-handle must be "rh_" and 32 lowercase hex digits`)
+	}
+	return nil
+}
+
+// handleHeader is the Jevlin-Rollout header for a handle already checked.
+func handleHeader(v string) http.Header {
+	h := http.Header{}
+	h.Set(headerRollout, v)
+	return h
 }
 
 // rolloutsTime holds -since and -until to RFC 3339 with a zone, as the
@@ -154,6 +175,9 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 	cursor := fs.String("cursor", "", "the next_cursor of the previous page")
 	rollout := fs.String("rollout-id", "", "export only: only rollouts with this id")
 	runKey := fs.String("run-key", "", "summary only: the id of a run key (not its secret)")
+	view, handle := &givenString{}, &givenString{}
+	fs.Var(view, "view", `"managed": the managed rollouts`)
+	fs.Var(handle, "rollout-handle", "with -view managed: this rollout only")
 	if err := fs.Parse(args); err != nil {
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, runKeysParseErr(err))
 	}
@@ -169,6 +193,20 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 	}
 	if sub == "export" && *runKey != "" {
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-run-key is for summary; export has no such filter"))
+	}
+	if view.given && view.value != "managed" {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-view takes managed, or is left out"))
+	}
+	if handle.given {
+		if !view.given {
+			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-rollout-handle needs -view managed"))
+		}
+		if err := rolloutHandle(handle.value); err != nil {
+			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, err)
+		}
+	}
+	if view.given && *runKey != "" {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, errors.New("-run-key does not go with -view managed"))
 	}
 	for _, e := range []error{
 		rolloutsID("-question-id", *question), rolloutsID("-group-id", *group), rolloutsID("-rollout-id", *rollout),
@@ -191,6 +229,8 @@ func rolloutsRead(sub string, args []string, stdout, stderr io.Writer, machine b
 	set("until", *until)
 	set("cursor", *cursor)
 	set("run_key", *runKey)
+	set("view", view.value)
+	set("rollout_handle", handle.value)
 	if *limit > 0 {
 		q.Set("limit", strconv.Itoa(*limit))
 	}
@@ -245,6 +285,8 @@ func rolloutsOutcomeSet(args []string, stdout, stderr io.Writer, machine bool, g
 	fs.Var(outcome, "outcome", "what it is scored against, as one JSON value (null is allowed); required")
 	reward := fs.String("reward", "", "the rollout's score, a number")
 	resolved := fs.String("resolved-at", "", "when the outcome became known, RFC 3339 with a zone")
+	handle := &givenString{}
+	fs.Var(handle, "rollout-handle", "a managed rollout's handle: the write closes it")
 	if err := fs.Parse(args); err != nil {
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, runKeysParseErr(err))
 	}
@@ -261,6 +303,13 @@ func rolloutsOutcomeSet(args []string, stdout, stderr io.Writer, machine bool, g
 		if e != nil {
 			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, e)
 		}
+	}
+	var headers http.Header
+	if handle.given {
+		if err := rolloutHandle(handle.value); err != nil {
+			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, err)
+		}
+		headers = handleHeader(handle.value)
 	}
 	// A later write replaces the earlier one whole, so the body carries
 	// exactly the fields given: reward and resolved_at only when set.
@@ -282,7 +331,7 @@ func rolloutsOutcomeSet(args []string, stdout, stderr io.Writer, machine bool, g
 	if err != nil {
 		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, err)
 	}
-	return rolloutsSend(*cfgPath, http.MethodPost, "/v1/rollouts/outcome", raw, getenv, stdout, stderr, machine)
+	return rolloutsSend(*cfgPath, http.MethodPost, "/v1/rollouts/outcome", raw, headers, getenv, stdout, stderr, machine)
 }
 
 func rolloutsOutcomeDelete(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
@@ -321,18 +370,137 @@ func rolloutsOutcomeDelete(args []string, stdout, stderr io.Writer, machine bool
 			q.Set(k, v)
 		}
 	}
-	return rolloutsSend(*cfgPath, http.MethodDelete, "/v1/rollouts/outcome?"+q.Encode(), nil, getenv, stdout, stderr, machine)
+	return rolloutsSend(*cfgPath, http.MethodDelete, "/v1/rollouts/outcome?"+q.Encode(), nil, nil, getenv, stdout, stderr, machine)
 }
 
-func rolloutsSend(cfgPath, method, path string, body []byte, getenv func(string) string, stdout, stderr io.Writer, machine bool) int {
+func rolloutsSend(cfgPath, method, path string, body []byte, headers http.Header, getenv func(string) string, stdout, stderr io.Writer, machine bool) int {
 	sender, exitCode, code, action, err := newRunKeysSender(cfgPath, getenv)
 	if err != nil {
 		return failCmd("rollouts", stdout, stderr, machine, exitCode, code, action, nil, err)
 	}
-	reply := sender.call(method, path, body)
+	reply := sender.callWith(method, path, body, headers)
 	if reply.err != nil {
 		return failCmd("rollouts", stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)
 	}
 	return printRouterJSON("rollouts", reply.body, machine, stdout, stderr)
 }
 
+// managedContract is the create's contract field.
+const managedContract = "jevlin-env/0"
+
+// boundedInt is a flag holding a whole number from 0 to max, which remembers
+// whether it was given: a budget of 0 is a budget.
+type boundedInt struct {
+	name       string
+	max, value int
+	given      bool
+}
+
+func (f *boundedInt) String() string { return strconv.Itoa(f.value) }
+
+func (f *boundedInt) Set(s string) error {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > f.max {
+		return fmt.Errorf("-%s takes a whole number from 0 to %d", f.name, f.max)
+	}
+	f.value, f.given = n, true
+	return nil
+}
+
+func rolloutsManagedCreate(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
+	name := "rollouts"
+	fs := newFlagSet("rollouts managed create", stderr)
+	fs.SetOutput(io.Discard)
+	cfgPath := fs.String("config", "", "path to TOML config file")
+	fs.Bool("json", false, "emit one machine envelope")
+	question := fs.String("question-id", "", "the question's id; required")
+	rollout := fs.String("rollout-id", "", "the rollout's id; required")
+	group := fs.String("group-id", "", "the rollout's group id")
+	arm := fs.String("arm", "", "the run's arm; required")
+	asOf := fs.String("as-of", "", "the cutoff every call is pinned to, RFC 3339 with a zone; required")
+	searches, reads := &boundedInt{name: "max-searches", max: 5}, &boundedInt{name: "max-reads", max: 3}
+	fs.Var(searches, searches.name, "the search budget, 0 to 5; required")
+	fs.Var(reads, reads.name, "the read budget, 0 to 3; required")
+	provider := &givenString{}
+	fs.Var(provider, "search-provider", "the provider the rollout's searches are bound to")
+	if err := fs.Parse(args); err != nil {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, runKeysParseErr(err))
+	}
+	if fs.NArg() != 0 {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
+			errors.New("rollouts managed create takes no arguments"))
+	}
+	if *question == "" || *rollout == "" || *arm == "" || *asOf == "" || !searches.given || !reads.given {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
+			errors.New("-question-id, -rollout-id, -arm, -as-of, -max-searches and -max-reads are required"))
+	}
+	if provider.given && provider.value == "" {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil,
+			errors.New("-search-provider needs a name, or is left out"))
+	}
+	for _, e := range []error{rolloutsID("-question-id", *question), rolloutsID("-rollout-id", *rollout),
+		rolloutsID("-group-id", *group), rolloutsTime("-as-of", *asOf)} {
+		if e != nil {
+			return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, e)
+		}
+	}
+	body := map[string]any{
+		"contract": managedContract, "question_id": *question, "rollout_id": *rollout, "arm": *arm, "as_of": *asOf,
+		"budgets": map[string]int{"max_searches": searches.value, "max_reads": reads.value},
+	}
+	if *group != "" {
+		body["group_id"] = *group
+	}
+	if provider.given {
+		body["search_provider"] = provider.value
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, err)
+	}
+	// 201 for a new rollout, 200 for an exact retry of one: both carry it.
+	return rolloutsSend(*cfgPath, http.MethodPost, "/v1/rollouts", raw, nil, getenv, stdout, stderr, machine)
+}
+
+func rolloutsManagedDelete(args []string, stdout, stderr io.Writer, machine bool, getenv func(string) string) int {
+	name := "rollouts"
+	fs := newFlagSet("rollouts managed delete", stderr)
+	fs.SetOutput(io.Discard)
+	cfgPath := fs.String("config", "", "path to TOML config file")
+	fs.Bool("json", false, "emit one machine envelope")
+	handle := fs.String("rollout-handle", "", "the rollout's handle; required")
+	if err := fs.Parse(args); err != nil {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, runKeysParseErr(err))
+	}
+	if fs.NArg() != 0 {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeUnexpectedArgument, actionFixInput, nil,
+			errors.New("rollouts managed delete takes no arguments"))
+	}
+	if err := rolloutHandle(*handle); err != nil {
+		return failCmd(name, stdout, stderr, machine, exitUsage, codeInvalidFlags, actionFixInput, nil, err)
+	}
+	sender, exitCode, code, action, err := newRunKeysSender(*cfgPath, getenv)
+	if err != nil {
+		return failCmd(name, stdout, stderr, machine, exitCode, code, action, nil, err)
+	}
+	reply := sender.callWith(http.MethodDelete, "/v1/rollouts", nil, handleHeader(*handle))
+	if reply.err != nil {
+		return failCmd(name, stdout, stderr, machine, reply.exitCode, reply.code, reply.action, reply.retryAfter, reply.err)
+	}
+	// Only 204 says the rollout is gone.
+	if reply.status != http.StatusNoContent {
+		return failCmd(name, stdout, stderr, machine, exitServerErr, "invalid_router_response", actionReport, nil,
+			fmt.Errorf("the delete answered HTTP %d, not 204", reply.status))
+	}
+	if machine {
+		okCmd(name, stdout)
+		return exitOK
+	}
+	fmt.Fprintln(stdout, "deleted")
+	return exitOK
+}
+
+// okCmd is the envelope of a success that has nothing to carry.
+func okCmd(name string, stdout io.Writer) {
+	emitMachine(stdout, runKeysEnvelope{machineHeader: newMachineHeader(name, exitOK, "ok", false, actionNone)})
+}

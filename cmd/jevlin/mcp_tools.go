@@ -1,5 +1,7 @@
 package main
 
+import "regexp"
+
 // The tools `jevlin mcp` lists, and their input schemas.
 //
 // Each schema describes the version-1 request its machine path accepts,
@@ -139,6 +141,10 @@ func searchInputSchema() map[string]any {
 					`shown to be from before the cutoff; "keep", the default, keeps them, labeled as undated.`},
 			"use":     useSchema(),
 			"rollout": rolloutSchema("search"),
+			"rollout_handle": managedProp(rolloutHandlePattern,
+				"Only in a managed rollout, with tool_id: the handle its create answered."),
+			"tool_id": managedProp(toolIDPattern,
+				"Only with rollout_handle: this operation's id, the same on every retry of it."),
 		},
 	}
 }
@@ -147,6 +153,11 @@ func searchInputSchema() map[string]any {
 func useSchema() map[string]any {
 	return map[string]any{"type": "string", "enum": []string{"training", "evaluation", "serving"},
 		"description": `Only with "as_of": what the pages are for. Leave it out for the account's default.`}
+}
+
+// managedProp is one of the two fields of a managed rollout call.
+func managedProp(pattern *regexp.Regexp, desc string) map[string]any {
+	return map[string]any{"type": "string", "pattern": pattern.String(), "description": desc}
 }
 
 // rolloutSchema is the rollout tag the search and fetch tools take, the same
@@ -204,6 +215,10 @@ func fetchInputSchema() map[string]any {
 				"(up to 365 days back), the same cutoff as the search that found it."),
 			"use":     useSchema(),
 			"rollout": rolloutSchema("read"),
+			"rollout_handle": managedProp(rolloutHandlePattern,
+				"Only in a managed rollout, with tool_id: the handle its create answered."),
+			"tool_id": managedProp(toolIDPattern,
+				"Only with rollout_handle: this operation's id, the same on every retry of it."),
 		},
 	}
 }

@@ -188,6 +188,9 @@ type searchCall struct {
 	// caller gave it, and goes out only when set.
 	Rollout *rolloutTag
 	Trace   *traceEnvelope
+	// Managed is set for a call inside a managed rollout: its two headers,
+	// on a request that carries only that rollout's body.
+	Managed *managedCall
 }
 
 // givenString is a string flag that remembers whether it was given, so that
@@ -366,6 +369,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	var undated *string
 	var use *string
 	var rollout *rolloutTag
+	var managed *managedCall
 	if machine {
 		// No positional query in machine mode: two sources for the same
 		// value is how a caller ends up sending one and escaping the
@@ -401,6 +405,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		undated = req.undated
 		use = req.use
 		rollout = req.rollout
+		managed = req.managed
 		// Two sources for one value: a --stdin request says "cache" itself.
 		if *fresh {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
@@ -421,6 +426,21 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		if rolloutQuestion.set || rolloutGroup.set || rolloutID.set {
 			return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
 				"--rollout-question, --rollout-group and --rollout-id are for the command line; a --stdin request carries \"rollout\""))
+		}
+		if managed != nil {
+			// The flags --stdin reads as part of the search: neither may
+			// change a managed call's body, nor be dropped in silence.
+			if *tier != "" && *tier != managedTier {
+				return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+					"a managed search runs on tier balanced; leave --tier out"))
+			}
+			if *viewFlag == "merged" {
+				return failSearchInput(stdout, inputErrorf(codeInvalidFlags,
+					"a managed search asks for no merged view; leave --view out"))
+			}
+			// The answer has no merged list, so the envelope carries the
+			// candidates.
+			*tier, view = managedTier, "full"
 		}
 	} else {
 		if *fresh {
@@ -528,7 +548,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	if *tier == "" {
 		*tier = searchTierDefault(cfgSource, cfg.Search, getenv)
 	}
-	if machine {
+	if machine && managed == nil {
 		mergedLimit, pageChars = agentOutputDefaults(mergedLimit, maxChars, pageChars, searchQueries, *tier)
 	}
 	key, keySrc, err := resolveAPIKey(getenv, cfg.Search)
@@ -566,7 +586,12 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	ctx, cancel := searchDeadline(cancelOn, *timeout)
 	defer cancel()
 
-	trace, foreignBridge := searchTraceFailingOpen(ops, cfg.Search, cfg.Search.StateDir, getenv, stderr)
+	// A managed call carries no trace, so none is built and no lineage moves.
+	var trace *traceEnvelope
+	var foreignBridge bool
+	if managed == nil {
+		trace, foreignBridge = searchTraceFailingOpen(ops, cfg.Search, cfg.Search.StateDir, getenv, stderr)
+	}
 	if foreignBridge {
 		// Said on stderr, and only there. `-format json` prints the router's
 		// own bytes, so there is no envelope of ours to put it in without
@@ -587,7 +612,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 	// "full"). The human form sends it only for -view merged, which is what
 	// that flag has always meant.
 	forwardView := ""
-	if view == "merged" || machine {
+	if view == "merged" || (machine && managed == nil) {
 		forwardView = "merged"
 	}
 	out := performSearch(ctx, ops.now, searchCall{
@@ -612,6 +637,7 @@ func searchMain(ops searchOps, args []string, stdin io.Reader, stdout, stderr io
 		Rollout:       rollout,
 		FastSet:       fastSetFor(ctx, *tier, cfgSource, strings.TrimRight(cfg.Search.RouterURL.String(), "/"), key, getenv),
 		Trace:         trace,
+		Managed:       managed,
 	})
 	if out.Retried {
 		fmt.Fprintln(stderr, "jevlin search: the router answered "+traceUnsupportedCode+"; retrying once without the trace")
@@ -877,7 +903,9 @@ func performSearch(ctx context.Context, now func() time.Time, call searchCall) (
 		out.FormsDropped = true
 	}
 	switch {
-	case err != nil:
+	case err != nil || call.Managed != nil:
+		// A managed call is one operation under its tool id: it is never
+		// sent again in another shape.
 	case out.Traced && searchTraceUnsupported(attempt.Status, attempt.Raw, attempt.BodyErr):
 		// The session mirror goes with the trace: a router old enough to
 		// refuse the trace field predates the top-level session_id too,
@@ -989,6 +1017,9 @@ func routerClient() *http.Client {
 
 func postSearch(ctx context.Context, client *http.Client, call searchCall, body map[string]any) (routerAttempt, error) {
 	return postRouter(ctx, client, call.Endpoint, call.Key, body, func(req *http.Request) {
+		if call.Managed != nil {
+			call.Managed.setHeaders(req.Header)
+		}
 		if sid, ok := body["session_id"].(string); ok && sid != "" {
 			// Read off the body, not off call.Trace, so the header cannot
 			// outlive the field: the trace-compatibility retry deletes the

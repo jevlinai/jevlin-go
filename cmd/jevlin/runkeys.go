@@ -227,6 +227,12 @@ type runKeysReply struct {
 }
 
 func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
+	return s.callWith(method, path, body, nil)
+}
+
+// callWith is call with the headers one route adds, set when headers is not
+// nil. They never replace the key's.
+func (s runKeysSender) callWith(method, path string, body []byte, headers http.Header) runKeysReply {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -234,6 +240,9 @@ func (s runKeysSender) call(method, path string, body []byte) runKeysReply {
 	req, err := http.NewRequest(method, s.base+path, reader)
 	if err != nil {
 		return runKeysReply{exitCode: exitTransport, code: "transport_error", action: actionRetry, err: err}
+	}
+	for name, values := range headers {
+		req.Header[name] = values
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", searchUserAgent+"/"+strings.TrimPrefix(buildVersion(), "v"))

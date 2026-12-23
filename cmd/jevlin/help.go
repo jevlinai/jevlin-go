@@ -43,7 +43,9 @@ check:
   run-keys   mint, list and revoke a run's own pinned key
   account    what the router knows about this key and its project
   fast-sets  the fast presets the router offers, and the default
-  rollouts   a training run's summary, export and outcomes
+  rollouts   a training run's summary, export, outcomes and managed rollouts
+  traces     list and read the searches the router stored for the project
+  feedback   tell the router what became of a search's results
   version    print this binary's version
 
 examples:
@@ -59,7 +61,8 @@ Searches work as soon as setup (or connect) stores the key, before the claim.
 var helpCommands = []string{
 	"search", "fetch", "decide", "mcp",
 	"setup", "connect", "login", "agents", "upgrade", "uninstall",
-	"status", "doctor", "limits", "run-keys", "account", "fast-sets", "rollouts", "version",
+	"status", "doctor", "limits", "run-keys", "account", "fast-sets", "rollouts",
+	"traces", "feedback", "version",
 }
 
 // commandHelp is the help `jevlin help <name>` and `jevlin <name> -h` print.
@@ -101,6 +104,10 @@ func commandHelp(name string) (string, bool) {
 		return fastSetsUsage, true
 	case "rollouts":
 		return rolloutsUsage, true
+	case "traces":
+		return tracesUsage, true
+	case "feedback":
+		return feedbackUsage, true
 	case "version":
 		return versionUsage, true
 	case "config":
@@ -221,7 +228,8 @@ flags:
 the --stdin request:
   query (required), and optionally objective, search_queries, tier, recency,
   domain_filter, max_results, providers, view ("merged" or "full"),
-  merged_limit, max_chars, page_chars, cache ("refresh"), as_of and rollout.
+  merged_limit, max_chars, page_chars, cache ("refresh"), rollout_handle with
+  tool_id, as_of and rollout.
   A value that is not valid answers fix_input before the router is called.
   The envelope's result.merged is the router's merged view, and view
   "merged" leaves the candidates out. docs/reference.md describes every
@@ -263,6 +271,15 @@ rollout tags (rollout, or -rollout-question, -rollout-group, -rollout-id):
   anything is sent, never dropped (rollout_invalid, fix_input); the router
   refuses one with the same code. The -rollout flags go before the query
   words, as above. A read takes the same tag (jevlin help fetch).
+
+managed rollouts (rollout_handle and tool_id, --stdin only):
+  Searches inside a managed rollout (jevlin help rollouts), both fields or
+  neither; they go as headers. tool_id names this operation: 1 to 128 of
+  A-Z, a-z, 0-9, '.', '_', ':' and '-', the same on every retry of it. The
+  request then takes only query, as_of and providers with one name (all
+  three required), rollout, tier balanced, max_results 10 and view "full";
+  anything else is refused here. No trace goes with it, and the envelope
+  carries the candidates. The command line has no form of this.
 
 exit status:
   0  the router answered with a valid search response
@@ -376,20 +393,31 @@ examples:
 `
 
 const limitsUsage = `usage: jevlin limits [-json] [-config file]
+       jevlin limits set [-daily-micros n] [-weekly-micros n]
+                         [-monthly-micros n] [-json] [-config file]
 
 Prints this key's daily, weekly and monthly spend caps, as the router
 reports them, and today's spend against the effective ceiling: the lowest
 of the credit balance and the caps. Reading spends nothing and works even
 at the ceiling. A day resets at UTC midnight, a week on Monday, a month on
-the 1st. Setting caps is not built yet.
+the 1st.
+
+set changes the project's own caps, and so needs a key with the limits scope
+(or a key with no scopes). Only the windows named are sent: one left out
+stays as it is, and 0 clears its cap. It answers as limits does.
 
 flags:
-  -json         print one JSON envelope instead of the table
-  -config file  the config to read (jevlin help config)
+  -daily-micros n    set: the cap per UTC day, in micro-dollars
+                     (1000000 is $1)
+  -weekly-micros n   set: the cap per week, from Monday
+  -monthly-micros n  set: the cap per calendar month
+  -json              print one JSON envelope instead of the table
+  -config file       the config to read (jevlin help config)
 
 examples:
   jevlin limits
   jevlin limits -json
+  jevlin limits set -daily-micros 5000000 -monthly-micros 0
 `
 
 const accountUsage = `usage: jevlin account [-json] [-config file]
@@ -428,8 +456,14 @@ const rolloutsUsage = `usage: jevlin rollouts summary [filters] [-json] [-config
        jevlin rollouts outcome set -question-id id -rollout-id id
                                -answer json -outcome json [-group-id id]
                                [-reward n] [-resolved-at time]
+                               [-rollout-handle rh_...]
        jevlin rollouts outcome delete -question-id id [-rollout-id id]
        jevlin rollouts outcome delete -group-id id
+       jevlin rollouts managed create -question-id id -rollout-id id
+                               [-group-id id] -arm name -as-of time
+                               -max-searches n -max-reads n
+                               [-search-provider name]
+       jevlin rollouts managed delete -rollout-handle rh_...
 
 Reads and writes what the router kept of the searches and page reads tagged
 with a rollout. summary counts searches and page reads, dated against live,
@@ -442,20 +476,39 @@ later write replaces the earlier one whole, so each write states every field.
 outcome delete removes your own outcomes: one rollout's, a question's, or a
 group's, and no other combination.
 
+A managed rollout is one the router runs: pinned to one cutoff and held to
+its budgets. managed create answers its rollout_handle; an exact retry
+answers the same one. search and fetch --stdin take that handle with a
+tool_id (jevlin help search). outcome set with -rollout-handle closes it,
+and managed delete removes it. A router that does not offer managed rollouts
+answers managed_rollouts_disabled.
+
 filters (summary and export):
-  -question-id id  only rollouts of this question
-  -group-id id     only rollouts in this group
-  -since time      activity at or after this RFC 3339 time
-  -until time      activity before this RFC 3339 time
-  -limit n         rollouts per page
-  -cursor text     the next_cursor of the previous page
-  -run-key id      summary only: a run key's id, not its secret
+  -question-id id     only rollouts of this question
+  -group-id id        only rollouts in this group
+  -since time         activity at or after this RFC 3339 time
+  -until time         activity before this RFC 3339 time
+  -limit n            rollouts per page
+  -cursor text        the next_cursor of the previous page
+  -run-key id         summary only: a run key's id, not its secret; not
+                      with -view managed
+  -view managed       the managed rollouts, one row per create
+  -rollout-handle rh  with -view managed: this rollout only
+
+managed create:
+  -arm name           the run's arm; closed_book takes budgets 0 and 0
+  -as-of time         the cutoff every call is pinned to, RFC 3339
+  -max-searches n     0 to 5
+  -max-reads n        0 to 3
+  -search-provider p  optional; the router's default when left out
 
 examples:
   jevlin rollouts summary -group-id step-412
   jevlin rollouts export -question-id q1 -limit 50
   jevlin rollouts outcome set -question-id q1 -rollout-id r1 \
     -answer '"yes"' -outcome '"yes"' -reward 1
+  jevlin rollouts managed create -question-id q1 -rollout-id r1 \
+    -arm tools -as-of 2026-03-01T12:00:00Z -max-searches 2 -max-reads 1
 `
 
 const runKeysUsage = `usage: jevlin run-keys mint -as-of time -expires-at time -out file
@@ -586,4 +639,49 @@ environment:
 
 Searches use JEVLIN_API_KEY when it is set, else the key connect or login
 stored; jevlin login -show says which. docs/reference.md#config has more.
+`
+
+const tracesUsage = `usage: jevlin traces list [-limit n] [-before x] [-since t] [-until t]
+                          [-json] [-config file]
+       jevlin traces get <trace-id> [-json] [-config file]
+
+Reads back what the router stored of the project's searches: all of them,
+whoever's key made them, queries and results included. list prints one page
+of summaries, newest first; get prints one stored response. Reading spends
+nothing. Needs a key with the read scope.
+
+flags:
+  -limit n      list: traces on a page (the router's default when left out)
+  -before x     list: the next_before of the previous page, or an RFC 3339
+                time
+  -since time   list: only searches at or after this RFC 3339 time
+  -until time   list: only searches before this RFC 3339 time
+  -json         print one JSON envelope instead of the router's JSON
+  -config file  the config to read (jevlin help config)
+
+examples:
+  jevlin traces list -limit 20
+  jevlin traces get 0197f3a2-7c1e-7d2b-9a44-2f6c1b0e8a11
+`
+
+const feedbackUsage = `usage: jevlin feedback -trace-id id -type name [-url u] [-provider p]
+                       [-json] [-config file]
+
+Tells the router what became of a search: one event about one of your own
+traces. The id is the search's request_id. The router refuses a type it does
+not know, and a trace it no longer keeps (trace_not_found).
+
+flags:
+  -trace-id id    required: the search's request_id
+  -type name      required: result.fetched, result.cited, result.rejected,
+                  query.reformulated, session.abandoned, answer.accepted,
+                  judge.agree or judge.disagree
+  -url u          the result's URL; required for the result.* types
+  -provider p     the engine the result came from
+  -json           print one JSON envelope instead of the line
+  -config file    the config to read (jevlin help config)
+
+examples:
+  jevlin feedback -trace-id 0197f3a2-7c1e-7d2b-9a44-2f6c1b0e8a11 \
+    -type result.cited -url https://go.dev/doc/
 `

@@ -128,6 +128,9 @@ type machineSearchRequest struct {
 	// rollout is the search's rollout tag, exactly as the caller gave it,
 	// and nil for an untagged search.
 	rollout *rolloutTag
+	// managed is a managed rollout call's two header values, and nil for
+	// every other search.
+	managed *managedCall
 }
 
 // wireSearchRequest is the decoded shape. Pointers distinguish an absent
@@ -156,6 +159,8 @@ type wireSearchRequest struct {
 	Undated       json.RawMessage `json:"undated"`
 	Use           json.RawMessage `json:"use"`
 	Rollout       json.RawMessage `json:"rollout"`
+	RolloutHandle json.RawMessage `json:"rollout_handle"`
+	ToolID        json.RawMessage `json:"tool_id"`
 }
 
 // decodeMachineSearchRequest reads exactly one v1 request from r.
@@ -309,6 +314,18 @@ func decodeMachineSearchRequest(r io.Reader) (machineSearchRequest, error) {
 			return machineSearchRequest{}, err
 		}
 		req.rollout = tag
+	}
+	managed, ierr := decodeManagedCall(raw, wire.RolloutHandle, wire.ToolID)
+	if ierr != nil {
+		return machineSearchRequest{}, ierr
+	}
+	if managed != nil {
+		if ierr := managedSearchCheck(raw, req); ierr != nil {
+			return machineSearchRequest{}, ierr
+		}
+		// The body's fixed values, said whether or not the caller said them.
+		size := managedMaxResults
+		req.managed, req.maxResults = managed, &size
 	}
 	return req, nil
 }
