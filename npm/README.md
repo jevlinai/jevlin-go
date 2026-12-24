@@ -13,7 +13,7 @@ several search engines at once and returns a single merged list, with every resu
 engines that found it.
 
 On the hosted service one call can ask multiple engines such as Exa, Brave, Parallel, Keenable, Perplexity,
-Serper and TinyFish among them, depending on the tier you choose. One account and one key cover
+Serper and TinyFish, depending on the tier you choose. One account and one key cover
 all of them: the router holds the engine keys, so you need none of your own.
 
 It works in Claude Code, Cursor, Codex, opencode, Pi and Hermes. It is one binary your agent
@@ -116,17 +116,26 @@ tools instead: register
 shows for Claude Code, Codex and Cursor. Setup does not register it, and it runs only while the
 host holds it open.
 
-For evaluating or training a search agent, a search can be dated, the web as it was saved at a
-past instant (`as_of`, or `jevlin search --as-of`), and a search or a page read can be tagged
-with the rollout of the run it belongs to (`rollout` in a `search --stdin` or `fetch --stdin`
-request and on the MCP search and fetch tools, or `--rollout-question`, `--rollout-group` and
-`--rollout-id` on `jevlin search`); a tagged read is kept with no page content. A whole run can
-also have **its own pinned key**, so every call it makes is served at one cutoff and inside one
-set of budgets, without the cutoff being passed call by call: `jevlin run-keys mint`, on the
-hosted service's beta. See
-[reference, Dated search and dated reads](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#dated-search-and-dated-reads),
-[Rollout tags](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#rollout-tags)
-and `run-keys` in the [command table](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#commands).
+## How do I use it for training or evaluation?
+
+A search can be dated: the web as it was saved at a past instant. A run can have a key of its own,
+which holds every call it makes to one cutoff and one set of budgets. Searches and page reads can
+be tagged with the rollout they belong to, and read back with its outcome.
+
+```bash
+jevlin search --as-of 2026-12-01T00:00:00Z --undated drop "fed rate decision"
+
+jevlin run-keys mint -as-of 2026-12-01T00:00:00Z -expires-at 2026-12-31T00:00:00Z \
+  -searches 200 -out run.key           # needs a key with the keys:mint scope
+
+jevlin rollouts summary -question-id q1
+```
+
+The reference has [dated search and dated reads](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#dated-search-and-dated-reads),
+[rollout tags](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#rollout-tags),
+[managed rollouts](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#managed-rollouts)
+and every flag in the [command table](https://github.com/jevlinai/jevlin-go/blob/main/docs/reference.md#commands).
+In Python, use the [Python SDK](https://github.com/jevlinai/jevlin-sdk-python).
 
 ## Which tier should I use?
 
@@ -134,11 +143,11 @@ and `run-keys` in the [command table](https://github.com/jevlinai/jevlin-go/blob
 |---|---|---|
 | `fast` | The fast indexes of a preset: `economy` asks two, `standard` three. The quickest. | For routine lookups. It is the only tier before you claim. |
 | `balanced` | Exa, Brave, Parallel and Keenable. | When you want several independent sources, or a fast search came back thin. |
-| `max` | The seven core engines (Keenable only when named), with more results from each. | When agreement between independent engines matters. |
+| `max` | Eight engines: Exa, Brave, Parallel, Perplexity, Serper, TinyFish, Ceramic and Seltz (Keenable only when named), with more results from each. | When agreement between independent engines matters. |
 
 You choose the tier; the skill tells your agent never to set one. With none set, the router
-applies your key's default. `jevlin limits` shows your key's caps and today's spend, and every
-response reports what its search cost. [Choosing a tier](https://github.com/jevlinai/jevlin-go/blob/main/docs/guide.md#choosing-a-tier) has the presets.
+applies your key's default. `jevlin limits` shows your key's caps and today's spend,
+`jevlin limits set` changes your own caps, and every response reports what its search cost. [Choosing a tier](https://github.com/jevlinai/jevlin-go/blob/main/docs/guide.md#choosing-a-tier) has the presets.
 
 ## Which agents are supported?
 
