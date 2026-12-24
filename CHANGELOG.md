@@ -10,7 +10,14 @@ An entry describes the release it sits under, as that release behaved. A later r
 superseding something does not make the older entry wrong, and older entries are not
 rewritten to match newer behaviour; the newer entry says what changed.
 
-## Unreleased
+## v0.10.0 — 2026-12-24
+
+This release reads every configuration 0.9.0 reads and changes none, and a search or fetch that
+uses none of the new flags and fields sends exactly what it sent before. Two things that used to
+pass are refused now, both because they did something other than what was asked: a flag such as
+`--as-of` after the query words, and an MCP message that names a member twice. Under the default
+`[update] mode = "apply"` a native installation's daily check installs it on its own; after an npm
+update there is nothing to run.
 
 - **`jevlin account`** says what the router knows about this key and its project, and
   **`jevlin fast-sets`** which fast presets it offers.
@@ -83,8 +90,6 @@ rewritten to match newer behaviour; the newer entry says what changed.
   the envelope, where they are now attributed to `router` rather than `client`. `list` keeps
   the service's `revoked` and `last_used` fields, and shows revoked and expired as the two
   states they are.
-- This change touches no provider adapter, so no adapter needs a live smoke for it.
-
 - **A refusal for a limit says what happened and what clears it.** `jevlin search`, `search --stdin`,
   `fetch --stdin`, `decide --stdin` and the MCP tools say the same thing, from one place, for each
   code the router documents for a limit. Out of credit (`credits_exhausted`) names the top-up address
@@ -138,6 +143,15 @@ rewritten to match newer behaviour; the newer entry says what changed.
   with one dash or two and with or without `=value`; after `--` every word is still searched as
   text, and `-config`, `-format` and `-timeout` after the query words are still searched for as
   words.
+
+What was checked: a macOS build of the merged code ran against the live service on 2026-12-24, in a
+home directory of its own: the account, fast presets and stored searches; dated search with
+`-undated` and `-use`; dated reads; rollout tags, outcomes, summary and export; a managed rollout
+from create to delete, past its search budget; a run key from mint to revoke, past its search
+budget; feedback; and the MCP server's search and refusals. Not run live: `limits set`, `use` on a
+page read, a rollout tag or `undated` through the MCP server, the refusals for a limit other than
+`rate_limited`, and the Cursor manifest in Cursor. No provider adapter changed, so none was smoked
+again.
 
 ## v0.9.0 — 2026-11-27
 
