@@ -15,9 +15,11 @@ rewritten to match newer behaviour; the newer entry says what changed.
 This release reads every configuration 0.9.0 reads and changes none, and a search or fetch that
 uses none of the new flags and fields sends exactly what it sent before. Two things that used to
 pass are refused now, both because they did something other than what was asked: a flag such as
-`--as-of` after the query words, and an MCP message that names a member twice. Under the default
-`[update] mode = "apply"` a native installation's daily check installs it on its own; after an npm
-update there is nothing to run.
+`--as-of` after the query words, and an MCP message that names a member twice.
+
+**It does not install itself.** It is a new minor release, which the daily check only records:
+`jevlin status` and `jevlin doctor` say it is available, and `jevlin upgrade` installs it. After an
+npm update there is nothing to run.
 
 - **`jevlin account`** says what the router knows about this key and its project, and
   **`jevlin fast-sets`** which fast presets it offers.
