@@ -70,6 +70,11 @@ Options (in PowerShell, set them as `$env:JEVLIN_VERSION = "0.7.0"` and so on):
 
 **By hand:**
 
+On a Mac, use the script or npm instead. The releases are signed with the project's own key, which
+the script checks, but are not registered with Apple yet, so macOS stops a copy downloaded in a
+browser and says it cannot check it for malware. Choose **Done**, delete that copy and install with
+the script; no macOS setting needs changing. Windows may warn about a browser download too.
+
 1. Download the archive for your OS and architecture from the
    [releases page](https://github.com/jevlinai/jevlin-go/releases).
 2. Check it against that release's `checksums.txt`.
