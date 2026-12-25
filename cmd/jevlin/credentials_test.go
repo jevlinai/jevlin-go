@@ -222,7 +222,7 @@ func TestLoginRefusedKeyStoresNothing(t *testing.T) {
 }
 
 func TestLoginRouterDownStoresNothingUnlessNoVerify(t *testing.T) {
-	_, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
+	fr, cfg, root := newFakeRouter(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) })
 	code, _, errOut := runLogin(t, "sr-canary-good\n", nil, "-config", cfg)
 	if code != exitServerErr || !strings.Contains(errOut, "-no-verify") {
 		t.Fatalf("exit %d err %q", code, errOut)
@@ -236,6 +236,11 @@ func TestLoginRouterDownStoresNothingUnlessNoVerify(t *testing.T) {
 	}
 	if c, err := readCredentials(filepath.Join(root, credentialsFile)); err != nil || c.APIKey != "sr-canary-good" {
 		t.Errorf("stored: %+v %v", c, err)
+	}
+
+	code, out, errOut = runLogin(t, "", nil, "-config", cfg, "-show")
+	if code != exitOK || strings.Contains(out, "verified against") || !strings.Contains(out, "stored for "+fr.srv.URL) {
+		t.Fatalf("show after -no-verify: exit %d out %q err %q", code, out, errOut)
 	}
 }
 
