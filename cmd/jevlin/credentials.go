@@ -798,7 +798,7 @@ func loginShow(stdout, stderr io.Writer, getenv func(string) string, m config.Se
 		// (keyService.check), and urlOrigin reads it back only from a URL
 		// with a plain ASCII host.
 		if o, err := urlOrigin(c.Router); err == nil {
-			fmt.Fprintf(stdout, "  verified against %s when stored\n", o)
+			fmt.Fprintf(stdout, "  stored for %s\n", o)
 		}
 	}
 	return exitOK
