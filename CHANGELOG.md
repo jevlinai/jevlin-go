@@ -10,6 +10,17 @@ An entry describes the release it sits under, as that release behaved. A later r
 superseding something does not make the older entry wrong, and older entries are not
 rewritten to match newer behaviour; the newer entry says what changed.
 
+## v0.10.1 — 2026-12-25
+
+This release reads every configuration 0.10.0 reads and changes none, and it changes nothing a
+search sends. Under the default `[update] mode = "apply"` a native installation of 0.10.0
+installs it on its own at its daily check; from 0.9 or earlier, run `jevlin upgrade`. After an
+npm update there is nothing to run.
+
+- **`jevlin login -show` no longer says a key was verified when it was not.** It said "verified
+  against" the router for every stored key, one stored with `-no-verify` included. It now says
+  which router the key is stored for.
+
 ## v0.10.0 — 2026-12-24
 
 This release reads every configuration 0.9.0 reads and changes none, and a search or fetch that
